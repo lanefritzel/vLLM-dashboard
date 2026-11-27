@@ -14,6 +14,7 @@ public sealed record ChartSeries(string Key, string Label, string Color, Func<Me
 /// <see cref="IsAvailable"/> gates both canvases, and <see cref="UnavailableMessage"/> is shown
 /// in their place instead of a blank or broken tile.</summary>
 public sealed record MetricsWidgetDefinition(
+    string Key,
     EngineCapability? Capability,
     string StatLabel,
     string ChartTitle,

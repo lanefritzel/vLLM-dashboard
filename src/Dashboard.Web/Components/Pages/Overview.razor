@@ -22,6 +22,7 @@
 @inject IOnboardingService Onboarding
 @inject IBootReconciler Reconciler
 @inject IMetricsHistory History
+@inject IMetricsWidgetCatalog WidgetCatalog
 
 <PageTitle>Overview — vLLM Dashboard</PageTitle>
 
@@ -181,8 +182,10 @@ else
         @if (_expandChart)
         {
             <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap: var(--ui-space-4); margin-top: var(--ui-space-3);">
-                <MetricsWidgetHost Definition="@ThroughputWidget" Engine="@_instance.EngineType" Mode="MetricsWidgetMode.Expanded" />
-                <MetricsWidgetHost Definition="@KvWidget" Engine="@_instance.EngineType" Mode="MetricsWidgetMode.Expanded" />
+                @foreach (var w in WidgetCatalog.Widgets)
+                {
+                    <MetricsWidgetHost Definition="@w" Engine="@_instance.EngineType" Mode="MetricsWidgetMode.Expanded" />
+                }
             </div>
         }
     }
@@ -239,45 +242,17 @@ else
     private List<Server> _servers = new();
     private Instance? _instance;
 
-    private static readonly MetricsWidgetDefinition ThroughputWidget = new(
-        Capability: null,
-        StatLabel: "Throughput",
-        ChartTitle: "Throughput (tok/s)",
-        Unit: "tok/s live",
-        UnavailableMessage: "",
-        SparkCanvasId: "ov2-throughput-spark",
-        SparkSeries: [new("gen", "generation", "var(--ui-chart-2)", s => s.GenTps)],
-        SparkOptions: null,
-        FullCanvasId: "ov2-throughput",
-        FullSeries:
-        [
-            new("gen", "generation", "var(--ui-chart-2)", s => s.GenTps, Fill: true),
-            new("prompt", "prompt", "var(--ui-chart-1)", s => s.PromptTps),
-        ],
-        FullOptions: null);
-
-    private static readonly MetricsWidgetDefinition KvWidget = new(
-        Capability: EngineCapability.KvCacheUsage,
-        StatLabel: "KV cache",
-        ChartTitle: "KV cache usage (%)",
-        Unit: "%",
-        UnavailableMessage: "This engine doesn't report KV cache usage.",
-        SparkCanvasId: "ov2-kv-spark",
-        SparkSeries: [new("kv", "kv cache %", "var(--ui-chart-6)", s => s.KvPct)],
-        SparkOptions: new Dictionary<string, object> { ["yMin"] = 0.0, ["yMax"] = 100.0 },
-        FullCanvasId: "ov2-kv",
-        FullSeries: [new("kv", "kv cache %", "var(--ui-chart-6)", s => s.KvPct)],
-        FullOptions: new Dictionary<string, object> { ["yMin"] = 0.0, ["yMax"] = 100.0 });
-
-    /// <summary>Every widget this page can show -- EnsureChartsAsync/PushToChartsAsync iterate this
-    /// instead of hand-wiring each canvas (Widgets &amp; Capability Model Refactor, W2).</summary>
-    private static readonly IReadOnlyList<MetricsWidgetDefinition> Widgets = [ThroughputWidget, KvWidget];
+    /// <summary>The Peak/Avg/Low stat cards sit between Throughput and KV cache by page-specific
+    /// design (they're generation-throughput history, not registered widgets), so those two are
+    /// looked up by key rather than rendered from a plain loop; the expanded chart grid below has
+    /// no such constraint and renders every registered widget generically (W3).</summary>
+    private MetricsWidgetDefinition ThroughputWidget => WidgetCatalog.Widgets.First(w => w.Key == "throughput");
+    private MetricsWidgetDefinition KvWidget => WidgetCatalog.Widgets.First(w => w.Key == "kv-cache");
 
     /// <summary>Only the widgets the current instance's engine can actually back up -- never create
-    /// or push to a canvas for one that would just show "not available" (same intent as the old
-    /// per-widget ShowKvCache bool, generalized to any number of widgets).</summary>
+    /// or push to a canvas for one that would just show "not available".</summary>
     private IEnumerable<MetricsWidgetDefinition> ActiveWidgets =>
-        _instance is null ? Widgets : Widgets.Where(w => w.IsAvailable(_instance.EngineType));
+        _instance is null ? WidgetCatalog.Widgets : WidgetCatalog.Widgets.Where(w => w.IsAvailable(_instance.EngineType));
 
     private List<Model> _models = new();
     private List<Recipe> _recipes = new();
@@ -819,7 +794,7 @@ else
         _expandedChartKey = null;
         try
         {
-            foreach (var w in Widgets)
+            foreach (var w in WidgetCatalog.Widgets)
                 await JS.InvokeVoidAsync("chart_dispose", w.FullCanvasId);
         }
         catch

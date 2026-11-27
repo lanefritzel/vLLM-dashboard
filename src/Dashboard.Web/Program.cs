@@ -118,6 +118,12 @@ builder.Services.AddSingleton<IBroadcastThrottler, Dashboard.Application.Metrics
 builder.Services.AddSingleton<IMetricsService, Dashboard.Application.Metrics.MetricsService>();
 builder.Services.AddSingleton<IMetricsSourceFactory, Dashboard.Infrastructure.Scrapers.MetricsSourceFactory>();
 builder.Services.AddSingleton<IInferenceProbe, Dashboard.Application.Metrics.InferenceProbeService>();
+// Every registered metrics widget (W3): a page asks IMetricsWidgetCatalog for what's
+// available instead of hardcoding a list -- adding a widget is a new IMetricsWidgetSource
+// class plus one line here, nothing else.
+builder.Services.AddSingleton<Dashboard.Web.Metrics.IMetricsWidgetSource, Dashboard.Web.Metrics.ThroughputWidgetSource>();
+builder.Services.AddSingleton<Dashboard.Web.Metrics.IMetricsWidgetSource, Dashboard.Web.Metrics.KvCacheWidgetSource>();
+builder.Services.AddSingleton<Dashboard.Web.Metrics.IMetricsWidgetCatalog, Dashboard.Web.Metrics.MetricsWidgetCatalog>();
 // P7: the proxy (observing a real llama.cpp stream) and the poller (scraping /metrics)
 // are two producers feeding the same IMetricsService/MetricsHub consumer -- this is the
 // proxy-side producer's own broadcaster, needed because Dashboard.Infrastructure and

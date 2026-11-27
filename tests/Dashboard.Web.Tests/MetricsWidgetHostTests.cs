@@ -11,6 +11,7 @@ namespace Dashboard.Web.Tests;
 public class MetricsWidgetHostTests : BunitContext
 {
     private static readonly MetricsWidgetDefinition KvWidget = new(
+        Key: "kv-cache",
         Capability: EngineCapability.KvCacheUsage,
         StatLabel: "KV cache",
         ChartTitle: "KV cache usage (%)",
