@@ -8,6 +8,7 @@
 @using Dashboard.Core.Supervisor
 @using Dashboard.Infrastructure.Persistence.V2
 @using Dashboard.Web.Components.Overview
+@using Dashboard.Web.Metrics
 @using Microsoft.JSInterop
 @inject IServerService Servers
 @inject IInstanceService Instances
@@ -167,22 +168,11 @@ else
     else
     {
         <div class="ui-stat-grid" style="margin-bottom: var(--ui-space-3);">
-            <StatCard Label="Throughput" Value="@Fmt(_latestSample?.GenTps)" Unit="tok/s live">
-                <Sparkline><div class="chart-wrap" style="height:100%;margin-bottom:0;"><canvas id="ov2-throughput-spark"></canvas></div></Sparkline>
-            </StatCard>
-            <StatCard Label="Peak (30d)" Value="@Fmt(_genStats?.Peak)" Unit="tok/s" Info="Peak generation throughput, last 30 days" />
-            <StatCard Label="Avg (30d)" Value="@Fmt(_genStats?.Avg)" Unit="tok/s" Info="Average generation throughput while actively generating, last 30 days" />
-            <StatCard Label="Low (30d)" Value="@Fmt(_genStats?.Low)" Unit="tok/s" Info="Lowest generation throughput while actively generating, last 30 days" />
-            @if (ShowKvCache)
-            {
-                <StatCard Label="KV cache" Value="@Fmt(_latestSample?.KvPct)" Unit="%">
-                    <Sparkline><div class="chart-wrap" style="height:100%;margin-bottom:0;"><canvas id="ov2-kv-spark"></canvas></div></Sparkline>
-                </StatCard>
-            }
-            else
-            {
-                <StatCard Label="KV cache" Value="n/a" Info="This engine doesn't report KV cache usage." />
-            }
+            <MetricsWidgetHost Definition="@ThroughputWidget" Engine="@_instance.EngineType" Sample="@_latestSample" />
+            <StatCard Label="Peak (30d)" Value="@MetricsFormat.Fmt(_genStats?.Peak)" Unit="tok/s" Info="Peak generation throughput, last 30 days" />
+            <StatCard Label="Avg (30d)" Value="@MetricsFormat.Fmt(_genStats?.Avg)" Unit="tok/s" Info="Average generation throughput while actively generating, last 30 days" />
+            <StatCard Label="Low (30d)" Value="@MetricsFormat.Fmt(_genStats?.Low)" Unit="tok/s" Info="Lowest generation throughput while actively generating, last 30 days" />
+            <MetricsWidgetHost Definition="@KvWidget" Engine="@_instance.EngineType" Sample="@_latestSample" />
         </div>
         <div class="ui-toolbar" style="margin-bottom: 0;">
             <UiButton Variant="link" Size="sm" OnClick="ToggleExpandChartAsync">@(_expandChart ? "Hide full chart" : "Show full chart")</UiButton>
@@ -191,15 +181,8 @@ else
         @if (_expandChart)
         {
             <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap: var(--ui-space-4); margin-top: var(--ui-space-3);">
-                <ChartCard Title="Throughput (tok/s)">
-                    <div class="chart-wrap"><canvas id="ov2-throughput"></canvas></div>
-                </ChartCard>
-                @if (ShowKvCache)
-                {
-                    <ChartCard Title="KV cache usage (%)">
-                        <div class="chart-wrap"><canvas id="ov2-kv"></canvas></div>
-                    </ChartCard>
-                }
+                <MetricsWidgetHost Definition="@ThroughputWidget" Engine="@_instance.EngineType" Mode="MetricsWidgetMode.Expanded" />
+                <MetricsWidgetHost Definition="@KvWidget" Engine="@_instance.EngineType" Mode="MetricsWidgetMode.Expanded" />
             </div>
         }
     }
@@ -256,9 +239,46 @@ else
     private List<Server> _servers = new();
     private Instance? _instance;
 
-    /// <summary>False for an engine with no KV-cache metric (llama.cpp) -- its card, charts and
-    /// canvases are skipped rather than shown as a misleading blank (P3).</summary>
-    private bool ShowKvCache => _instance is null || EngineCapabilities.Has(_instance.EngineType, EngineCapability.KvCacheUsage);
+    private static readonly MetricsWidgetDefinition ThroughputWidget = new(
+        Capability: null,
+        StatLabel: "Throughput",
+        ChartTitle: "Throughput (tok/s)",
+        Unit: "tok/s live",
+        UnavailableMessage: "",
+        SparkCanvasId: "ov2-throughput-spark",
+        SparkSeries: [new("gen", "generation", "var(--ui-chart-2)", s => s.GenTps)],
+        SparkOptions: null,
+        FullCanvasId: "ov2-throughput",
+        FullSeries:
+        [
+            new("gen", "generation", "var(--ui-chart-2)", s => s.GenTps, Fill: true),
+            new("prompt", "prompt", "var(--ui-chart-1)", s => s.PromptTps),
+        ],
+        FullOptions: null);
+
+    private static readonly MetricsWidgetDefinition KvWidget = new(
+        Capability: EngineCapability.KvCacheUsage,
+        StatLabel: "KV cache",
+        ChartTitle: "KV cache usage (%)",
+        Unit: "%",
+        UnavailableMessage: "This engine doesn't report KV cache usage.",
+        SparkCanvasId: "ov2-kv-spark",
+        SparkSeries: [new("kv", "kv cache %", "var(--ui-chart-6)", s => s.KvPct)],
+        SparkOptions: new Dictionary<string, object> { ["yMin"] = 0.0, ["yMax"] = 100.0 },
+        FullCanvasId: "ov2-kv",
+        FullSeries: [new("kv", "kv cache %", "var(--ui-chart-6)", s => s.KvPct)],
+        FullOptions: new Dictionary<string, object> { ["yMin"] = 0.0, ["yMax"] = 100.0 });
+
+    /// <summary>Every widget this page can show -- EnsureChartsAsync/PushToChartsAsync iterate this
+    /// instead of hand-wiring each canvas (Widgets &amp; Capability Model Refactor, W2).</summary>
+    private static readonly IReadOnlyList<MetricsWidgetDefinition> Widgets = [ThroughputWidget, KvWidget];
+
+    /// <summary>Only the widgets the current instance's engine can actually back up -- never create
+    /// or push to a canvas for one that would just show "not available" (same intent as the old
+    /// per-widget ShowKvCache bool, generalized to any number of widgets).</summary>
+    private IEnumerable<MetricsWidgetDefinition> ActiveWidgets =>
+        _instance is null ? Widgets : Widgets.Where(w => w.IsAvailable(_instance.EngineType));
+
     private List<Model> _models = new();
     private List<Recipe> _recipes = new();
     private Deployment? _activeDeployment;
@@ -695,8 +715,6 @@ else
         StateHasChanged();
     }
 
-    private static string Fmt(double? v) => v is null ? "—" : v.Value.ToString("0.#");
-
     [JSInvokable]
     public Task OnConfigUpdated() => Task.CompletedTask;
 
@@ -730,47 +748,58 @@ else
         {
             await JS.InvokeVoidAsync("chart_dispose_all");
 
-            var throughputSparkOk = await JS.InvokeAsync<bool>("chart_create", "ov2-throughput-spark",
-                new List<Dictionary<string, string>> { new() { ["key"] = "gen", ["label"] = "generation", ["color"] = "var(--ui-chart-2)" } },
-                new { sparkline = true });
-            // No KV canvas exists for an engine that doesn't report it -- chart_create would return
-            // false and _chartKey would never be set, re-creating every chart on every render.
-            var kvSparkOk = !ShowKvCache || await JS.InvokeAsync<bool>("chart_create", "ov2-kv-spark",
-                new List<Dictionary<string, string>> { new() { ["key"] = "kv", ["label"] = "kv cache %", ["color"] = "var(--ui-chart-6)" } },
-                new { yMin = 0.0, yMax = 100.0, sparkline = true });
+            var allSparkOk = true;
+            foreach (var w in ActiveWidgets)
+            {
+                var ok = await JS.InvokeAsync<bool>("chart_create", w.SparkCanvasId,
+                    w.SparkSeries.Select(BuildSeriesSpec).ToList(), MergeSparklineFlag(w.SparkOptions));
+                allSparkOk &= ok;
+            }
 
-            if (throughputSparkOk && kvSparkOk)
+            if (allSparkOk)
                 _chartKey = sourceId;
         }
 
         if (_expandChart && _expandedChartKey != sourceId)
         {
-            var throughputOk = await JS.InvokeAsync<bool>("chart_create", "ov2-throughput",
-                new List<Dictionary<string, object>>
-                {
-                    new() { ["key"] = "gen", ["label"] = "generation", ["color"] = "var(--ui-chart-2)", ["fill"] = true },
-                    new() { ["key"] = "prompt", ["label"] = "prompt", ["color"] = "var(--ui-chart-1)" },
-                }, new { });
-            var kvOk = !ShowKvCache || await JS.InvokeAsync<bool>("chart_create", "ov2-kv",
-                new List<Dictionary<string, string>> { new() { ["key"] = "kv", ["label"] = "kv cache %", ["color"] = "var(--ui-chart-6)" } },
-                new { yMin = 0.0, yMax = 100.0 });
+            var allFullOk = true;
+            foreach (var w in ActiveWidgets)
+            {
+                var ok = await JS.InvokeAsync<bool>("chart_create", w.FullCanvasId,
+                    w.FullSeries.Select(BuildSeriesSpec).ToList(), w.FullOptions ?? new Dictionary<string, object>());
+                allFullOk &= ok;
+            }
 
-            if (throughputOk && kvOk)
+            if (allFullOk)
                 _expandedChartKey = sourceId;
         }
+    }
+
+    private static Dictionary<string, object> BuildSeriesSpec(ChartSeries s)
+    {
+        var spec = new Dictionary<string, object> { ["key"] = s.Key, ["label"] = s.Label, ["color"] = s.Color };
+        if (s.Fill)
+            spec["fill"] = true;
+        return spec;
+    }
+
+    private static Dictionary<string, object> MergeSparklineFlag(IReadOnlyDictionary<string, object>? baseOptions)
+    {
+        var merged = baseOptions is null ? new Dictionary<string, object>() : new Dictionary<string, object>(baseOptions);
+        merged["sparkline"] = true;
+        return merged;
     }
 
     private Task PushToChartsAsync(MetricsSample s)
     {
         var label = s.Ts.ToLocalTime().ToString("HH:mm:ss");
         var cap = Math.Max(10, (_windowMinutes * 60) / Math.Max(1, _instance?.PollIntervalMs / 1000 ?? 1));
-        var groups = new Dictionary<string, Dictionary<string, double?>>
+        var groups = new Dictionary<string, Dictionary<string, double?>>();
+        foreach (var w in ActiveWidgets)
         {
-            ["ov2-throughput"] = new() { ["gen"] = s.GenTps, ["prompt"] = s.PromptTps },
-            ["ov2-kv"] = new() { ["kv"] = s.KvPct },
-            ["ov2-throughput-spark"] = new() { ["gen"] = s.GenTps },
-            ["ov2-kv-spark"] = new() { ["kv"] = s.KvPct },
-        };
+            groups[w.SparkCanvasId] = w.SparkSeries.ToDictionary(series => series.Key, series => series.Select(s));
+            groups[w.FullCanvasId] = w.FullSeries.ToDictionary(series => series.Key, series => series.Select(s));
+        }
         return JS.InvokeVoidAsync("chart_push_all", label, groups, cap).AsTask();
     }
 
@@ -790,8 +819,8 @@ else
         _expandedChartKey = null;
         try
         {
-            await JS.InvokeVoidAsync("chart_dispose", "ov2-throughput");
-            await JS.InvokeVoidAsync("chart_dispose", "ov2-kv");
+            foreach (var w in Widgets)
+                await JS.InvokeVoidAsync("chart_dispose", w.FullCanvasId);
         }
         catch
         {

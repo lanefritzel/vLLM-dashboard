@@ -1,0 +1,38 @@
+@* MetricsWidgetHost — renders one MetricsWidgetDefinition in either its compact (stat tile +
+   sparkline canvas) or expanded (full ChartCard + canvas) form, checking the engine's capability
+   before creating either canvas. An unavailable widget shows its UnavailableMessage instead of a
+   blank or broken tile in Compact mode, and is simply omitted in Expanded mode -- same as the
+   hand-written KV-cache gating this replaces (Widgets & Capability Model Refactor, W2). *@
+@using Dashboard.Core.Models
+@using Dashboard.Web.Metrics
+
+@if (Mode == MetricsWidgetMode.Compact)
+{
+    @if (IsAvailable)
+    {
+        <StatCard Label="@Definition.StatLabel" Value="@MetricsFormat.Fmt(Definition.Headline(Sample))" Unit="@Definition.Unit">
+            <Sparkline>
+                <div class="chart-wrap" style="height:100%;margin-bottom:0;"><canvas id="@Definition.SparkCanvasId"></canvas></div>
+            </Sparkline>
+        </StatCard>
+    }
+    else
+    {
+        <StatCard Label="@Definition.StatLabel" Value="n/a" Info="@Definition.UnavailableMessage" />
+    }
+}
+else if (IsAvailable)
+{
+    <ChartCard Title="@Definition.ChartTitle">
+        <div class="chart-wrap"><canvas id="@Definition.FullCanvasId"></canvas></div>
+    </ChartCard>
+}
+
+@code {
+    [Parameter, EditorRequired] public MetricsWidgetDefinition Definition { get; set; } = null!;
+    [Parameter] public SourceType Engine { get; set; }
+    [Parameter] public MetricsSample? Sample { get; set; }
+    [Parameter] public MetricsWidgetMode Mode { get; set; } = MetricsWidgetMode.Compact;
+
+    private bool IsAvailable => Definition.IsAvailable(Engine);
+}
