@@ -11,14 +11,23 @@ namespace Dashboard.Core.Models;
 /// entry point and exists only there.</summary>
 public static class EngineCapabilities
 {
-    public static bool ReportsKvCacheUsage(SourceType engine) => engine == SourceType.Vllm || engine == SourceType.LlamaCpp;
-    public static bool HasNeuronMap(SourceType engine) => engine == SourceType.Vllm;
-    public static bool HasWarmupPhase(SourceType engine) => engine == SourceType.Vllm;
+    /// <summary>A data entry per engine, not a new static method per capability -- adding a
+    /// capability or an engine means editing <see cref="_capabilities"/>, nothing else (Widgets
+    /// &amp; Capability Model Refactor, W1).</summary>
+    private static readonly Dictionary<SourceType, HashSet<EngineCapability>> _capabilities = new()
+    {
+        [SourceType.Vllm] = new()
+        {
+            EngineCapability.KvCacheUsage,
+            EngineCapability.NeuronMap,
+            EngineCapability.WarmupPhase,
+            EngineCapability.TuningDials,
+        },
+        [SourceType.LlamaCpp] = new() { EngineCapability.KvCacheUsage },
+    };
 
-    /// <summary>Whether a recipe has engine-specific tuning dials beyond the shared fields (served
-    /// name, context length, extra args/env). Mirrors <see cref="VllmRecipe"/> having them and
-    /// <see cref="LlamaCppRecipe"/> not.</summary>
-    public static bool HasTuningDials(SourceType engine) => engine == SourceType.Vllm;
+    public static bool Has(SourceType engine, EngineCapability capability) =>
+        _capabilities.TryGetValue(engine, out var set) && set.Contains(capability);
 
     /// <summary>The flag this engine's argv uses for a recipe's served model name.</summary>
     public static string ServedNameFlag(SourceType engine) =>
@@ -53,3 +62,12 @@ public static class EngineCapabilities
 
 /// <summary>One selectable engine: its type, the string persisted on an instance, and its label.</summary>
 public sealed record EngineOption(SourceType Type, string Storage, string Label);
+
+/// <summary>Something an engine either can or can't report/support -- see <see cref="EngineCapabilities"/>.</summary>
+public enum EngineCapability
+{
+    KvCacheUsage,
+    NeuronMap,
+    WarmupPhase,
+    TuningDials,
+}

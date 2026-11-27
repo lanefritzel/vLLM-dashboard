@@ -52,13 +52,13 @@
             </UiField>
         </div>
 
-        <div class="col-md-12"><div class="card-title mb-0">@(EngineCapabilities.HasTuningDials(Engine) ? "Sizing & memory" : "Sizing")</div></div>
+        <div class="col-md-12"><div class="card-title mb-0">@(EngineCapabilities.Has(Engine, EngineCapability.TuningDials) ? "Sizing & memory" : "Sizing")</div></div>
         <div class="col-md-4">
             <UiField Label="@MaxLenLabel" For="rc-max-len">
                 <UiInput Id="rc-max-len" Type="number" Value="@_maxModelLen.ToString()" ValueChanged="@(v => { _maxModelLen = int.TryParse(v, out var n) ? n : _maxModelLen; _ = RevalidateAsync(); })" />
             </UiField>
         </div>
-        @if (EngineCapabilities.HasTuningDials(Engine))
+        @if (EngineCapabilities.Has(Engine, EngineCapability.TuningDials))
         {
             <div class="col-md-4">
                 <UiField Label="GPU memory utilization" For="rc-gpu-mem">
@@ -191,13 +191,13 @@
     /// engine: sections for dials the engine doesn't have are hidden, and validation uses its rules.</summary>
     [Parameter] public SourceType Engine { get; set; } = SourceType.Vllm;
 
-    private string MaxLenLabel => EngineCapabilities.HasTuningDials(Engine)
+    private string MaxLenLabel => EngineCapabilities.Has(Engine, EngineCapability.TuningDials)
         ? "Max model length"
         : $"Context size ({EngineCapabilities.ContextLengthFlag(Engine)})";
 
     private string ServedNameHint =>
         "Pre-filled from the instance's currently-active served name (or \"main\" when nothing is active). A different value here changes what API clients request this model by once swapped in — you'll be asked to confirm that at swap time."
-        + (EngineCapabilities.HasTuningDials(Engine) ? "" : $" Passed to {EngineCapabilities.DisplayName(Engine)} as {EngineCapabilities.ServedNameFlag(Engine)}.");
+        + (EngineCapabilities.Has(Engine, EngineCapability.TuningDials) ? "" : $" Passed to {EngineCapabilities.DisplayName(Engine)} as {EngineCapabilities.ServedNameFlag(Engine)}.");
 
     /// <summary>The model picked for validation context (model-dependent rules) --
     /// null skips those, same as a recipe being model-agnostic at save time.</summary>

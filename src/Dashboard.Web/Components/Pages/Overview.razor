@@ -205,7 +205,7 @@ else
     }
 
     <div style="height: var(--ui-space-4);"></div>
-    @if (EngineCapabilities.HasNeuronMap(_instance.EngineType))
+    @if (EngineCapabilities.Has(_instance.EngineType, EngineCapability.NeuronMap))
     {
         <NeuronMap Instance="@_instance" />
     }
@@ -258,7 +258,7 @@ else
 
     /// <summary>False for an engine with no KV-cache metric (llama.cpp) -- its card, charts and
     /// canvases are skipped rather than shown as a misleading blank (P3).</summary>
-    private bool ShowKvCache => _instance is null || EngineCapabilities.ReportsKvCacheUsage(_instance.EngineType);
+    private bool ShowKvCache => _instance is null || EngineCapabilities.Has(_instance.EngineType, EngineCapability.KvCacheUsage);
     private List<Model> _models = new();
     private List<Recipe> _recipes = new();
     private Deployment? _activeDeployment;
