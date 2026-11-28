@@ -112,7 +112,9 @@ public class LlamaCppE2ETests : IAsyncDisposable
         await db.ServersV2.ExecuteDeleteAsync();
     }
 
-    [Fact]
+    [Fact(Skip = "Needs a real downloaded Qwen2.5-0.5B-Instruct-GGUF (Q4_K_M) file on disk with " +
+        "LLAMACPP_E2E_GGUF_DIR pointing at its directory -- see LlamaCppSupervisorImageFixture.InitializeAsync. " +
+        "Sidelined pending that provisioning step, not a code/test bug.")]
     public async Task RealLlamaCppEngine_AddInstance_EditRecipe_SwapDeploy_ReachesReady_WithNoMismatch()
     {
         await WipeV2TablesAsync();

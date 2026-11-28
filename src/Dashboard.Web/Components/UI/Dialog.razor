@@ -45,6 +45,13 @@
     [Parameter] public RenderFragment? Footer { get; set; }
     [Parameter] public EventCallback OnClosed { get; set; }
 
+    /// <summary>Asked before the "X" button closes the dialog; null (the default) always
+    /// allows it. Added because the native &lt;dialog&gt; used to close immediately via JS
+    /// on click, before any caller code ran -- a caller's own "don't close while busy" check
+    /// (e.g. AddModelDialog's RequestCancelIfIdle) only ever ran AFTER the dialog had already
+    /// visually closed, so it could never actually keep the dialog open.</summary>
+    [Parameter] public Func<Task<bool>>? CanClose { get; set; }
+
     private ElementReference DialogRef;
     private bool _wasOpen;
 
@@ -59,7 +66,12 @@
             await JS.InvokeVoidAsync("ui_closeDialog", DialogRef);
     }
 
-    private Task RequestClose() => JS.InvokeVoidAsync("ui_closeDialog", DialogRef).AsTask();
+    private async Task RequestClose()
+    {
+        if (CanClose is not null && !await CanClose())
+            return;
+        await JS.InvokeVoidAsync("ui_closeDialog", DialogRef);
+    }
 
     /// <summary>Fires on .close() from RequestClose, and natively on Escape —
     /// either way, sync Open back so the caller's state matches reality.</summary>

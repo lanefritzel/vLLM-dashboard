@@ -165,14 +165,18 @@ public class PlaygroundLiveTrafficE2ETests : IAsyncDisposable
             DataObject = new { model = recipe.ServedModelName, messages = new[] { new { role = "user", content = "unique-marker-xyz" } }, stream = false },
         });
 
-        await page.Locator(".traffic-card").First.WaitForAsync(new LocatorWaitForOptions { Timeout = 30000 });
+        // The D1-D3 reskin replaced the hand-rolled .traffic-card div with a shared
+        // <UiPanel> (ui-panel) per card -- .traffic-card is now dead CSS, not what
+        // actually wraps a card. The empty-state branches also render a UiPanel, but
+        // they're mutually exclusive with this one (only renders once cards exist).
+        await page.Locator(".ui-panel").First.WaitForAsync(new LocatorWaitForOptions { Timeout = 30000 });
         await page.Locator("text=unique-marker-xyz").WaitForAsync(new LocatorWaitForOptions { Timeout = 10000 });
 
         await page.FillAsync("input[placeholder='Filter by message/response text…']", "unique-marker-xyz");
-        Assert.Equal(1, await page.Locator(".traffic-card").CountAsync());
+        Assert.Equal(1, await page.Locator(".ui-panel").CountAsync());
 
         await page.FillAsync("input[placeholder='Filter by message/response text…']", "text-that-never-appears");
-        await WaitUntilAsync(async () => await page.Locator(".traffic-card").CountAsync() == 0, TimeSpan.FromSeconds(5));
+        await WaitUntilAsync(async () => await page.Locator(".ui-panel").CountAsync() == 0, TimeSpan.FromSeconds(5));
     }
 
     [Fact]
@@ -232,7 +236,10 @@ public class PlaygroundLiveTrafficE2ETests : IAsyncDisposable
 
         var page = await _fixture.NewLoggedInPageAsync();
         await page.GotoAsync(_fixture.BaseUrl + "/instances", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
-        await page.Locator("text=needs supervisor registration").WaitForAsync();
+        // The D1-D3 reskin moved this onto the shared StatusPresentation map (StatusPresentation.cs),
+        // which labels a null AdminUrl "Needs setup" here -- the literal "needs supervisor
+        // registration" string now only lives on the Servers page's admin-url column.
+        await page.Locator("text=Needs setup").WaitForAsync();
     }
 
     /// <summary>Same pattern as DashboardAppFixture.GetFreeTcpPort -- a fresh

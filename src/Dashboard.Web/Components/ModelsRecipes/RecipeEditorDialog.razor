@@ -316,6 +316,11 @@
             // Validation itself failing (e.g. transient DB issue) shouldn't block
             // typing -- Save's own throw is still the hard backstop.
         }
+        // Every caller fires this with "_ = RevalidateAsync()" from a synchronous
+        // ValueChanged lambda -- Blazor's own post-event render already ran before this
+        // await resolved, and nothing else re-renders this dialog afterward, so the
+        // hard-block/warning Callouts above would otherwise never actually repaint.
+        StateHasChanged();
     }
 
     private async Task RequestCancel() => await OnCancelled.InvokeAsync();

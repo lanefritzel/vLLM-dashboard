@@ -293,7 +293,12 @@ public class SwapCeremonyE2ETests : IAsyncDisposable
         await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden });
 
         await page.ClickAsync("button:has-text('Stop')");
-        await page.Locator(".alert-success:has-text('VRAM released')").WaitForAsync(new LocatorWaitForOptions { Timeout = 15000 });
+        // Overview's own post-Stop banner renders through <Callout Tone="success"> (D1-D3
+        // reskin), not a raw Bootstrap .alert-success div -- unlike the ceremony dialog's
+        // result panel above, which still is one. Also give real margin over the server's
+        // worst case (graceful_timeout 5s + GPU-release poll 10s = 15s, deploy_runner.py's
+        // stop()/_poll_gpu_release) -- 15s here left zero margin and flaked under load.
+        await page.Locator(".ui-callout-success:has-text('VRAM released')").WaitForAsync(new LocatorWaitForOptions { Timeout = 20000 });
     }
 
     [Fact]
@@ -332,9 +337,10 @@ public class SwapCeremonyE2ETests : IAsyncDisposable
         }
 
         await page.ClickAsync("button:has-text('Stop')");
+        // See the Callout-vs-raw-alert note on Stop_AfterASuccessfulSwap_ShowsVramReleased above.
         try
         {
-            await page.Locator(".alert-warning:has-text('VRAM may not be fully released'), .alert-success:has-text('VRAM released')")
+            await page.Locator(".ui-callout-warn:has-text('VRAM may not be fully released'), .ui-callout-success:has-text('VRAM released')")
                 .First.WaitForAsync(new LocatorWaitForOptions { Timeout = 20000 });
         }
         catch (TimeoutException)
@@ -343,7 +349,7 @@ public class SwapCeremonyE2ETests : IAsyncDisposable
             throw new Exception(
                 $"Neither alert appeared. fake_gpu_backend.json=[{catResult.Stdout}] /admin/gpu (no auth)=[{gpuProbe}] hero=[{heroText}]");
         }
-        var shown = await page.Locator(".alert-warning, .alert-success").First.InnerTextAsync();
+        var shown = await page.Locator(".ui-callout-warn, .ui-callout-success").First.InnerTextAsync();
         Assert.Contains("VRAM", shown);
         Assert.Contains("may not be fully released", shown);
         Assert.Equal(1, await page.Locator("button:has-text('Re-check')").CountAsync());
@@ -404,7 +410,8 @@ public class SwapCeremonyE2ETests : IAsyncDisposable
         await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden });
 
         await page.ClickAsync("button:has-text('Stop')");
-        await page.Locator(".alert-success:has-text('VRAM released'), .alert-warning").WaitForAsync(new LocatorWaitForOptions { Timeout = 15000 });
+        // See the Callout-vs-raw-alert note on Stop_AfterASuccessfulSwap_ShowsVramReleased above.
+        await page.Locator(".ui-callout-success:has-text('VRAM released'), .ui-callout-warn").WaitForAsync(new LocatorWaitForOptions { Timeout = 20000 });
 
         await page.GotoAsync(_fixture.BaseUrl + "/deployments", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
         await page.ClickAsync("button:has-text('Redeploy this')");
@@ -444,12 +451,15 @@ public class SwapCeremonyE2ETests : IAsyncDisposable
         await dialog.Locator("button:has-text('Done')").ClickAsync();
         await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden });
         await page.ClickAsync("button:has-text('Stop')");
-        await page.Locator(".alert-success:has-text('VRAM released'), .alert-warning").WaitForAsync(new LocatorWaitForOptions { Timeout = 15000 });
+        // See the Callout-vs-raw-alert note on Stop_AfterASuccessfulSwap_ShowsVramReleased above.
+        await page.Locator(".ui-callout-success:has-text('VRAM released'), .ui-callout-warn").WaitForAsync(new LocatorWaitForOptions { Timeout = 20000 });
         await page.Locator("text=No active model — instance is idle").WaitForAsync();
 
         // "Re-deploy last working" -- not a dead end either: it resumes the
-        // ceremony directly into Progress and actually completes.
-        await page.ClickAsync("button:has-text('Re-deploy last working')");
+        // ceremony directly into Progress and actually completes. The D1-D3 reskin
+        // shortened the visible label to "Re-deploy: {model} · {recipe}" (dropped
+        // "last working"), so match on the stable prefix instead of the full text.
+        await page.ClickAsync("button:has-text('Re-deploy:')");
         await dialog.Locator(".alert-success").WaitForAsync(new LocatorWaitForOptions { Timeout = 60000 });
         await dialog.Locator("button:has-text('Done')").ClickAsync();
         await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden });

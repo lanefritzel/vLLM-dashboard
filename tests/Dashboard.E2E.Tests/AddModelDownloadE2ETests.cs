@@ -56,17 +56,22 @@ public class AddModelDownloadE2ETests
 
         await page.ClickAsync("button:has-text('+ Add model')");
         var dialog = page.Locator("dialog[open]");
-        await dialog.Locator("input.form-control").First.FillAsync("e2e-hf-model");
+        // D1-D3 reskin: AddModelDialog's text inputs are now <UiInput> (class "ui-input"),
+        // not raw <input class="form-control">.
+        await dialog.Locator("input.ui-input").First.FillAsync("e2e-hf-model");
         await dialog.Locator("input[placeholder='org/repo-name']").FillAsync("org/stub-repo");
         await dialog.Locator("button:has-text('Inspect')").ClickAsync();
 
         await dialog.Locator("text=Files:").WaitForAsync();
         await dialog.Locator("button:has-text('Download')").ClickAsync();
 
-        await dialog.Locator(".progress-bar").WaitForAsync();
-        await dialog.Locator("text=/50.*%/").WaitForAsync();
+        // D1-D3 reskin: the download bar is now <ProgressBar> (class "ui-progress"), not ".progress-bar".
+        // ProgressBar's own ShowValue header ("50%") now duplicates the status line's percentage
+        // text, so this regex matches two elements -- .First picks either, both prove the point.
+        await dialog.Locator(".ui-progress").WaitForAsync();
+        await dialog.Locator("text=/50.*%/").First.WaitForAsync();
 
-        await dialog.Locator("text=✓ available").WaitForAsync(new LocatorWaitForOptions { Timeout = 10000 });
+        await dialog.Locator("text=Available").WaitForAsync(new LocatorWaitForOptions { Timeout = 10000 });
         await dialog.Locator("button:has-text('Add to catalog')").ClickAsync();
 
         await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden });
@@ -87,7 +92,7 @@ public class AddModelDownloadE2ETests
 
         await page.ClickAsync("button:has-text('+ Add model')");
         var dialog = page.Locator("dialog[open]");
-        await dialog.Locator("input.form-control").First.FillAsync("e2e-low-disk-model");
+        await dialog.Locator("input.ui-input").First.FillAsync("e2e-low-disk-model");
         await dialog.Locator("input[placeholder='org/repo-name']").FillAsync("org/stub-repo-big");
         await dialog.Locator("button:has-text('Inspect')").ClickAsync();
 
@@ -110,23 +115,23 @@ public class AddModelDownloadE2ETests
 
         await page.ClickAsync("button:has-text('+ Add model')");
         var dialog = page.Locator("dialog[open]");
-        await dialog.Locator("input.form-control").First.FillAsync("e2e-busy-model");
+        await dialog.Locator("input.ui-input").First.FillAsync("e2e-busy-model");
         await dialog.Locator("input[placeholder='org/repo-name']").FillAsync("org/stub-repo-busy");
         await dialog.Locator("button:has-text('Inspect')").ClickAsync();
         await dialog.Locator("text=Files:").WaitForAsync();
         await dialog.Locator("button:has-text('Download')").ClickAsync();
 
-        await dialog.Locator(".progress-bar").WaitForAsync();
+        await dialog.Locator(".ui-progress").WaitForAsync();
 
         // Mid-download: the dialog's own close "X" is a no-op (RequestCancelIfIdle
         // short-circuits while IsBusy), and the Name field stays disabled. Checked
         // immediately after the click (no extra delay) so this doesn't race the
         // fake admin's 1s poll boundary into its "done" state.
-        Assert.True(await dialog.Locator("input.form-control").First.IsDisabledAsync());
+        Assert.True(await dialog.Locator("input.ui-input").First.IsDisabledAsync());
         await dialog.Locator("button[aria-label='Close']").ClickAsync();
         Assert.True(await dialog.IsVisibleAsync());
 
-        await dialog.Locator("text=✓ available").WaitForAsync(new LocatorWaitForOptions { Timeout = 10000 });
+        await dialog.Locator("text=Available").WaitForAsync(new LocatorWaitForOptions { Timeout = 10000 });
         await dialog.Locator("button[aria-label='Close']").ClickAsync();
         await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden });
 

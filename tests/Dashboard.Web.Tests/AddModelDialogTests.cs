@@ -176,4 +176,35 @@ public class AddModelDialogTests : BunitContext
         Assert.Equal(999, model.SizeBytes);
         Assert.Equal("auto", model.LoadFormat);
     }
+
+    /// <summary>Dialog.razor's native &lt;dialog&gt; used to close immediately via JS on the "X"
+    /// click, before any C# code ran -- RequestCancelIfIdle's own busy check only ever ran AFTER
+    /// the dialog had already visually closed, so it could never keep the dialog open. Dialog's
+    /// new CanClose parameter is asked BEFORE the JS close call.</summary>
+    [Fact]
+    public void CloseButton_WhileADownloadIsInFlight_DoesNotCloseTheDialog()
+    {
+        var (cut, _, _) = Render(
+            PlainRepoResult(),
+            getDownload: _ => Task.FromResult(new SupervisorDownloadStatus { Status = "downloading", ProgressPct = 50 }));
+        cut.Find("#am-name").Input("my-model");
+        cut.FindAll("button").First(b => b.TextContent.Trim() == "Download").Click();
+        cut.WaitForAssertion(() => Assert.Contains("Cancel download", cut.Markup));
+
+        cut.Find("button[aria-label='Close']").Click();
+
+        Assert.DoesNotContain(JSInterop.Invocations, i => i.Identifier == "ui_closeDialog");
+        Assert.Contains("Cancel download", cut.Markup); // still open and still busy
+    }
+
+    [Fact]
+    public void CloseButton_WhileIdle_ClosesTheDialog()
+    {
+        var (cut, _, _) = Render(PlainRepoResult());
+        cut.Find("#am-name").Input("my-model");
+
+        cut.Find("button[aria-label='Close']").Click();
+
+        Assert.Contains(JSInterop.Invocations, i => i.Identifier == "ui_closeDialog");
+    }
 }
