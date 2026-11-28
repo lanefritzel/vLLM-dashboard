@@ -116,6 +116,31 @@ public class RecipeEditorDialogTests : BunitContext
         Assert.Equal(SourceType.LlamaCpp, Assert.Single(_validatedWith));
     }
 
+    /// <summary>Regression: RevalidateAsync is fired with "_ = RevalidateAsync()" from a
+    /// synchronous ValueChanged lambda, so Blazor's own post-event render always ran before
+    /// that await resolved. Without an explicit StateHasChanged() once it completes, a single
+    /// field edit's hard-block Callout would never actually repaint -- it only ever showed up
+    /// "one keystroke late", picked up by chance on whatever render happened next.</summary>
+    [Fact]
+    public async Task HardBlock_FromASingleFieldEdit_ActuallyRepaints()
+    {
+        Services.AddSingleton(ProxyStub.Create<IRecipeService>(h =>
+        {
+            h["ValidateDraftAsync"] = _ => Task.FromResult(new Dashboard.Core.Recipes.CompatibilityResult
+            {
+                HardBlocks = [new Dashboard.Core.Recipes.CompatibilityIssue("gpu_mem_range", "must be greater than 0 and at most 1.")],
+            });
+        }));
+        JSInterop.Mode = JSRuntimeMode.Loose;
+        var cut = Render<RecipeEditorDialog>(p => p
+            .Add(c => c.Model, new Recipe { Id = 4, ServerId = 1, Name = "r", ServedModelName = "main", MaxModelLen = 4096 })
+            .Add(c => c.Engine, SourceType.Vllm));
+
+        await cut.InvokeAsync(() => cut.Find("#rc-gpu-mem").Input("1.5"));
+
+        Assert.Contains("must be greater than 0 and at most 1", cut.Markup);
+    }
+
     [Fact]
     public void SavingALlamaCppRecipe_LeavesTheHiddenVllmValuesUntouched()
     {

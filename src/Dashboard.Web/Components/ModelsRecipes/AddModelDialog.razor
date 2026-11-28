@@ -8,7 +8,8 @@
 @inject ISupervisorClient SupervisorClient
 @inject IHuggingFaceModelLookup HfLookup
 
-<Dialog Title="Add model" Size="md" Open="true" OpenChanged="@(open => { if (!open) _ = RequestCancelIfIdle(); })">
+<Dialog Title="Add model" Size="md" Open="true" CanClose="@(() => Task.FromResult(!IsBusy))"
+        OpenChanged="@(open => { if (!open) _ = RequestCancelIfIdle(); })">
     @if (!string.IsNullOrEmpty(_error))
     {
         <Callout Tone="danger">@_error</Callout>

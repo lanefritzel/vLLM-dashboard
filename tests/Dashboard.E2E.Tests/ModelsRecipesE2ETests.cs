@@ -50,8 +50,9 @@ public class ModelsRecipesE2ETests
         await page.GotoAsync(_fixture.BaseUrl + "/models-recipes", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
 
         await page.ClickAsync("button:has-text('+ Add model')");
-        await page.Locator("dialog[open] select.form-select").SelectOptionAsync("local");
-        await page.FillAsync("dialog[open] input.form-control >> nth=0", "my-local-model");
+        // D1-D3 reskin: selects are now <UiSelect> (class "ui-select"), not "form-select".
+        await page.Locator("dialog[open] select.ui-select").SelectOptionAsync("local");
+        await page.FillAsync("dialog[open] input.ui-input >> nth=0", "my-local-model");
         var localPathInput = page.Locator("input[placeholder='/models/hf-cache/my-model']");
         await localPathInput.FillAsync("/models/hf-cache/my-local-model");
         await localPathInput.PressAsync("Tab"); // plain @bind (no :event=oninput) only commits on blur/change
