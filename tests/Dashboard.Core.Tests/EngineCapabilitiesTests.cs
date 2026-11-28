@@ -11,19 +11,19 @@ public class EngineCapabilitiesTests
     [InlineData(SourceType.Vllm, true)]
     [InlineData(SourceType.LlamaCpp, true)]
     public void ReportsKvCacheUsage(SourceType engine, bool expected) =>
-        Assert.Equal(expected, EngineCapabilities.ReportsKvCacheUsage(engine));
+        Assert.Equal(expected, EngineCapabilities.Has(engine, EngineCapability.KvCacheUsage));
 
     [Theory]
     [InlineData(SourceType.Vllm, true)]
     [InlineData(SourceType.LlamaCpp, false)]
     public void HasNeuronMap(SourceType engine, bool expected) =>
-        Assert.Equal(expected, EngineCapabilities.HasNeuronMap(engine));
+        Assert.Equal(expected, EngineCapabilities.Has(engine, EngineCapability.NeuronMap));
 
     [Theory]
     [InlineData(SourceType.Vllm, true)]
     [InlineData(SourceType.LlamaCpp, false)]
     public void HasWarmupPhase(SourceType engine, bool expected) =>
-        Assert.Equal(expected, EngineCapabilities.HasWarmupPhase(engine));
+        Assert.Equal(expected, EngineCapabilities.Has(engine, EngineCapability.WarmupPhase));
 
     [Theory]
     [InlineData(SourceType.Vllm, "vLLM")]
@@ -82,7 +82,7 @@ public class EngineCapabilitiesTests
     [InlineData(SourceType.Vllm, true)]
     [InlineData(SourceType.LlamaCpp, false)]
     public void HasTuningDials(SourceType engine, bool expected) =>
-        Assert.Equal(expected, EngineCapabilities.HasTuningDials(engine));
+        Assert.Equal(expected, EngineCapabilities.Has(engine, EngineCapability.TuningDials));
 
     [Fact]
     public void FlagLabels_AreExactlyTheFlagsEachArgBuilderEmits()

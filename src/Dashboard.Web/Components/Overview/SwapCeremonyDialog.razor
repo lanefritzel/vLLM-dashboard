@@ -190,7 +190,7 @@
     /// weight-loading percentage (Findings 4), so it gets no "Warm up engine" row -- otherwise that
     /// row would be ticked Done without ever having run -- and "Load weights" reads "Load model".</summary>
     private (string Key, string Label)[] Steps =>
-        EngineCapabilities.HasWarmupPhase(Instance.EngineType)
+        EngineCapabilities.Has(Instance.EngineType, EngineCapability.WarmupPhase)
             ? AllSteps
             : AllSteps.Where(s => s.Key != "warming_up").Select(s => s.Key == "loading" ? (s.Key, "Load model") : s).ToArray();
 
