@@ -99,20 +99,6 @@ public class SwapCeremonyE2ETests : IAsyncDisposable
         await dialog.Locator("text=Review changes").WaitForAsync();
     }
 
-    private async Task<Deployment> SeedActiveDeploymentAsync(Instance instance, Model model, Recipe recipe)
-    {
-        using var db = _fixture.NewDbContext();
-        var deployment = new Deployment
-        {
-            InstanceId = instance.Id, ModelId = model.Id, RecipeId = recipe.Id,
-            ArgsSnapshot = $"""["vllm","serve","{model.Name}"]""", Status = "active",
-            StartedAt = DateTime.UtcNow.AddMinutes(-5), CreatedAt = DateTime.UtcNow.AddMinutes(-5),
-        };
-        db.DeploymentsV2.Add(deployment);
-        await db.SaveChangesAsync();
-        return deployment;
-    }
-
     [Fact]
     public async Task FullSwapThroughTheUi_ShowsLiveProgress_AndResultShowsTheNewModel()
     {
@@ -186,18 +172,31 @@ public class SwapCeremonyE2ETests : IAsyncDisposable
         await page.GotoAsync(_fixture.BaseUrl + "/deployments", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
         await page.Locator("tr:has-text('recipe-crash')").WaitForAsync();
         var rowText = await page.Locator("tr:has-text('recipe-crash')").InnerTextAsync();
-        Assert.Contains("failed", rowText);
+        // StatusPill (Style Refactor P1.3) renders the "failed" status as the
+        // capitalized label "Failed", never the raw status string.
+        Assert.Contains("Failed", rowText);
     }
 
     [Fact]
     public async Task ServedNameChange_ShowsAcknowledgePanel_AndGatesSwapNowUntilChecked()
     {
         var seed = await SeedAsync();
-        await SeedActiveDeploymentAsync(seed.Instance, seed.Model1, seed.Recipe1);
 
         var page = await _fixture.NewLoggedInPageAsync();
         await page.GotoAsync(_fixture.BaseUrl + "/", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
         var dialog = page.Locator(".modal-dialog-custom");
+
+        // A real swap first, not a DB-only fake "active" row: BootReconciler
+        // compares the DB against what the real supervisor actually reports,
+        // and correctly flags a DB-only active row as ReconcileStatus.IdleVsActive
+        // -- which hides the "Swap" button entirely (Overview.razor's active
+        // branch requires reconcile Ok), so the ack panel below would never
+        // even open.
+        await OpenAndStartSwapAsync(page, dialog, seed.Model1.Name, seed.Recipe1.Name);
+        await dialog.Locator("button:has-text('Swap now')").ClickAsync();
+        await dialog.Locator(".alert-success").WaitForAsync(new LocatorWaitForOptions { Timeout = 60000 });
+        await dialog.Locator("button:has-text('Done')").ClickAsync();
+        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden });
 
         await OpenAndStartSwapAsync(page, dialog, seed.Model2.Name, seed.OtherServedNameRecipe.Name, openButtonText: "Swap");
 
@@ -390,8 +389,12 @@ public class SwapCeremonyE2ETests : IAsyncDisposable
 
         await page.GotoAsync(_fixture.BaseUrl + "/deployments", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
         var oldestRow = page.Locator("tr", new PageLocatorOptions { HasTextString = seed.Model1.Name }).Last;
-        await oldestRow.ClickAsync();
-        await page.Locator($"text=args_snapshot:").WaitForAsync();
+        // The row itself has no click handler -- only its chevron button
+        // (.ui-row-expand-btn) toggles the detail panel (Deployments.razor).
+        await oldestRow.Locator(".ui-row-expand-btn").ClickAsync();
+        // CodeBlock's (Style Refactor P1.5) language header is the bare string,
+        // never "<language>:" -- no colon.
+        await page.Locator($"text=args_snapshot").WaitForAsync();
     }
 
     [Fact]
