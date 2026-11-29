@@ -16,8 +16,8 @@ public class EngineCapabilitiesTests
     [Theory]
     [InlineData(SourceType.Vllm, true)]
     [InlineData(SourceType.LlamaCpp, false)]
-    public void HasNeuronMap(SourceType engine, bool expected) =>
-        Assert.Equal(expected, EngineCapabilities.Has(engine, EngineCapability.NeuronMap));
+    public void HasActivationMap(SourceType engine, bool expected) =>
+        Assert.Equal(expected, EngineCapabilities.Has(engine, EngineCapability.ActivationMap));
 
     [Theory]
     [InlineData(SourceType.Vllm, true)]

@@ -44,7 +44,7 @@ public class OverviewTests : BunitContext
         Services.AddSingleton(ProxyStub.Create<IMetricsHistory>());
         Services.AddSingleton<IMetricsWidgetCatalog>(
             new MetricsWidgetCatalog([new ThroughputWidgetSource(), new KvCacheWidgetSource()]));
-        // vLLM has EngineCapability.NeuronMap (see EngineCapabilities), so Overview also renders
+        // vLLM has EngineCapability.ActivationMap (see EngineCapabilities), so Overview also renders
         // <NeuronMap> for it -- that component needs its own control service registered here too.
         Services.AddSingleton(new VisualizerControlService(
             ProxyStub.Create<IVisualizerEndpointResolver>(),
