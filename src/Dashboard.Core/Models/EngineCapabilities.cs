@@ -24,6 +24,11 @@ public static class EngineCapabilities
             EngineCapability.TuningDials,
         },
         [SourceType.LlamaCpp] = new() { EngineCapability.KvCacheUsage },
+        // S1.8's written TuningDials answer: empty, not a missing entry. The dials Strata has
+        // today (S1.4) are runtime config keys, not the sizing-and-memory fields this flag
+        // gates -- true would mean "render the vLLM sizing block," which would be wrong for
+        // Strata until a dedicated dial editor exists.
+        [SourceType.Strata] = new(),
     };
 
     public static bool Has(SourceType engine, EngineCapability capability) =>
@@ -35,13 +40,30 @@ public static class EngineCapabilities
     /// because it is a fact about one model on one instance, not a static engine claim.</summary>
     public static bool CanProbeExpertHeat(SourceType engine) => engine == SourceType.Strata;
 
-    /// <summary>The flag this engine's argv uses for a recipe's served model name.</summary>
-    public static string ServedNameFlag(SourceType engine) =>
-        engine == SourceType.LlamaCpp ? EngineFlags.LlamaCppAlias : EngineFlags.VllmServedModelName;
+    /// <summary>Whether this engine takes the served name and the context length as argv
+    /// tokens. Strata takes neither: its name is a config alias and its context length is a
+    /// property of the pack, so the recipe editor shows its own dials instead.</summary>
+    public static bool SetsNameAndContextViaArgv(SourceType engine) => engine != SourceType.Strata;
 
-    /// <summary>The flag this engine's argv uses for a recipe's context length.</summary>
-    public static string ContextLengthFlag(SourceType engine) =>
-        engine == SourceType.LlamaCpp ? EngineFlags.LlamaCppCtxSize : EngineFlags.VllmMaxModelLen;
+    /// <summary>The flag this engine's argv uses for a recipe's served model name. Callers must
+    /// gate on <see cref="SetsNameAndContextViaArgv"/> first -- Strata has no such flag.</summary>
+    public static string ServedNameFlag(SourceType engine) => engine switch
+    {
+        SourceType.LlamaCpp => EngineFlags.LlamaCppAlias,
+        SourceType.Strata => throw new NotSupportedException(
+            "Strata's served name is a config alias, not an argv flag."),
+        _ => EngineFlags.VllmServedModelName,
+    };
+
+    /// <summary>The flag this engine's argv uses for a recipe's context length. Callers must
+    /// gate on <see cref="SetsNameAndContextViaArgv"/> first -- Strata has no such flag.</summary>
+    public static string ContextLengthFlag(SourceType engine) => engine switch
+    {
+        SourceType.LlamaCpp => EngineFlags.LlamaCppCtxSize,
+        SourceType.Strata => throw new NotSupportedException(
+            "Strata's context length is a property of the pack, not an argv flag."),
+        _ => EngineFlags.VllmMaxModelLen,
+    };
 
     /// <summary>The ONE list of engines a user can choose for an instance. The picker, the label
     /// lookup and save-time validation are all derived from it, so adding an engine means adding a
@@ -73,12 +95,22 @@ public sealed record EngineOption(SourceType Type, string Storage, string Label)
 /// <summary>Something an engine either can or can't report/support -- see <see cref="EngineCapabilities"/>.</summary>
 public enum EngineCapability
 {
+    /// <summary>Left as-is for Strata in S1 (false, via the empty <c>_capabilities</c> entry) --
+    /// true for vLLM and llama.cpp today, which happens to be defensible for Strata too, but
+    /// S2.4 is the phase that decides it for real against the captured kv_cache_usage_perc
+    /// help text, not this phase.</summary>
     KvCacheUsage,
     /// <summary>Per-layer activity of a dense model, streamed by the vLLM plugin that hooks its
     /// plugin entry point. Not the only per-layer view this dashboard could ever show -- see
     /// Strata's expert heat, which is a different quantity (<see cref="ExpertHeatCapability"/>)
     /// that happens to look similar on screen and is probed separately, not through this flag.</summary>
     ActivationMap,
+    /// <summary>Left as-is for Strata in S1 (false, via the empty <c>_capabilities</c> entry) --
+    /// S4.7 is the phase that answers this for Strata from measurement, not this phase.</summary>
     WarmupPhase,
+    /// <summary>For Strata: deliberately false (S1.8's written answer). Strata's dials today
+    /// (S1.4) are runtime config keys, not the sizing-and-memory fields this flag gates --
+    /// true would mean "render the vLLM sizing block," which would be wrong until a dedicated
+    /// Strata dial editor exists.</summary>
     TuningDials,
 }

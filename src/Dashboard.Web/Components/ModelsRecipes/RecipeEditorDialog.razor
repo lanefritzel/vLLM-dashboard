@@ -52,6 +52,18 @@
             </UiField>
         </div>
 
+        @if (!EngineCapabilities.SetsNameAndContextViaArgv(Engine))
+        {
+            <div class="col-md-12">
+                <Callout Tone="info" Title="Strata's dials aren't edited here yet">
+                    Context length comes from the model pack itself, not from a flag this form sends.
+                    Strata's own runtime dials (sampling, reasoning budget, idle unload, …) are config
+                    keys set directly on the instance — this recipe form doesn't edit them yet.
+                </Callout>
+            </div>
+        }
+        else
+        {
         <div class="col-md-12"><div class="card-title mb-0">@(EngineCapabilities.Has(Engine, EngineCapability.TuningDials) ? "Sizing & memory" : "Sizing")</div></div>
         <div class="col-md-4">
             <UiField Label="@MaxLenLabel" For="rc-max-len">
@@ -128,6 +140,7 @@
                 </UiField>
             </div>
         }
+        }
 
         @if (Engine == SourceType.LlamaCpp)
         {
@@ -191,13 +204,18 @@
     /// engine: sections for dials the engine doesn't have are hidden, and validation uses its rules.</summary>
     [Parameter] public SourceType Engine { get; set; } = SourceType.Vllm;
 
+    /// <summary>Only read on the SetsNameAndContextViaArgv branch (Strata renders the callout
+    /// instead) -- never called for Strata, so the throwing switch arm in ContextLengthFlag is
+    /// never hit from here. Gate first, then harden (plan S1.8).</summary>
     private string MaxLenLabel => EngineCapabilities.Has(Engine, EngineCapability.TuningDials)
         ? "Max model length"
         : $"Context size ({EngineCapabilities.ContextLengthFlag(Engine)})";
 
     private string ServedNameHint =>
         "Pre-filled from the instance's currently-active served name (or \"main\" when nothing is active). A different value here changes what API clients request this model by once swapped in — you'll be asked to confirm that at swap time."
-        + (EngineCapabilities.Has(Engine, EngineCapability.TuningDials) ? "" : $" Passed to {EngineCapabilities.DisplayName(Engine)} as {EngineCapabilities.ServedNameFlag(Engine)}.");
+        + (!EngineCapabilities.SetsNameAndContextViaArgv(Engine)
+            ? " Strata's served name is a config alias, not an argv flag -- not sent by this form yet."
+            : EngineCapabilities.Has(Engine, EngineCapability.TuningDials) ? "" : $" Passed to {EngineCapabilities.DisplayName(Engine)} as {EngineCapabilities.ServedNameFlag(Engine)}.");
 
     /// <summary>The model picked for validation context (model-dependent rules) --
     /// null skips those, same as a recipe being model-agnostic at save time.</summary>

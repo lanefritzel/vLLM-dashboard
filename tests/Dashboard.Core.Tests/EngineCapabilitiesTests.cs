@@ -122,8 +122,26 @@ public class EngineCapabilitiesTests
     [Theory]
     [InlineData(SourceType.Vllm, true)]
     [InlineData(SourceType.LlamaCpp, false)]
+    [InlineData(SourceType.Strata, false)]
     public void HasTuningDials(SourceType engine, bool expected) =>
         Assert.Equal(expected, EngineCapabilities.Has(engine, EngineCapability.TuningDials));
+
+    /// <summary>S1.8: Strata takes neither its served name nor its context length as an argv
+    /// token, so a UI call site must gate on this before calling ServedNameFlag/ContextLengthFlag.</summary>
+    [Theory]
+    [InlineData(SourceType.Vllm, true)]
+    [InlineData(SourceType.LlamaCpp, true)]
+    [InlineData(SourceType.Strata, false)]
+    public void SetsNameAndContextViaArgv_IsFalseOnlyForStrata(SourceType engine, bool expected) =>
+        Assert.Equal(expected, EngineCapabilities.SetsNameAndContextViaArgv(engine));
+
+    [Fact]
+    public void ServedNameFlag_ThrowsForStrata_InsteadOfFallingThroughToVllm() =>
+        Assert.Throws<NotSupportedException>(() => EngineCapabilities.ServedNameFlag(SourceType.Strata));
+
+    [Fact]
+    public void ContextLengthFlag_ThrowsForStrata_InsteadOfFallingThroughToVllm() =>
+        Assert.Throws<NotSupportedException>(() => EngineCapabilities.ContextLengthFlag(SourceType.Strata));
 
     [Fact]
     public void FlagLabels_AreExactlyTheFlagsEachArgBuilderEmits()

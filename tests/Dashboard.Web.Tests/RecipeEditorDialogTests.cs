@@ -141,6 +141,34 @@ public class RecipeEditorDialogTests : BunitContext
         Assert.Contains("must be greater than 0 and at most 1", cut.Markup);
     }
 
+    /// <summary>S1.8: Strata's served name is a config alias and its context length comes from
+    /// the model pack -- neither is an argv flag, so the editor must never print one for it
+    /// (the trap the doc calls out: the no-dials branch used to fall through to vLLM's tokens).</summary>
+    [Fact]
+    public void Strata_ShowsNoArgvTokenAnywhereInTheForm()
+    {
+        var cut = RenderEditor(SourceType.Strata);
+        foreach (var flag in new[] { "--max-model-len", "--served-model-name", "--alias", "--ctx-size" })
+            Assert.DoesNotContain(flag, cut.Markup);
+    }
+
+    [Fact]
+    public void Strata_HidesTheSizingBlock_AndShowsAReasonBearingCalloutInstead()
+    {
+        var cut = RenderEditor(SourceType.Strata);
+        Assert.Empty(cut.FindAll("#rc-max-len"));
+        Assert.DoesNotContain("Sizing", cut.Markup);
+        Assert.Contains("Strata's dials aren't edited here yet", cut.Markup);
+    }
+
+    [Fact]
+    public void Strata_StillShowsTheSharedIdentityFields()
+    {
+        var cut = RenderEditor(SourceType.Strata);
+        foreach (var id in new[] { "rc-name", "rc-description", "rc-served-name" })
+            Assert.NotEmpty(cut.FindAll("#" + id));
+    }
+
     [Fact]
     public void SavingALlamaCppRecipe_LeavesTheHiddenVllmValuesUntouched()
     {
