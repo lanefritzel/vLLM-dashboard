@@ -191,9 +191,16 @@ else
     }
 
     <div style="height: var(--ui-space-4);"></div>
-    @if (EngineCapabilities.Has(_instance.EngineType, EngineCapability.NeuronMap))
+    @if (EngineCapabilities.Has(_instance.EngineType, EngineCapability.ActivationMap))
     {
         <NeuronMap Instance="@_instance" />
+    }
+    else if (EngineCapabilities.CanProbeExpertHeat(_instance.EngineType))
+    {
+        <Callout Tone="info" Title="Expert heat not probed yet">
+            Strata's saved expert ranking isn't checked by this page yet. That probe lands in a
+            later phase; for now this instance has no per-layer view.
+        </Callout>
     }
 
     @if (_recentDeployments.Count > 0)
