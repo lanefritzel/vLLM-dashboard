@@ -10,20 +10,32 @@ public class EngineCapabilitiesTests
     [Theory]
     [InlineData(SourceType.Vllm, true)]
     [InlineData(SourceType.LlamaCpp, true)]
+    [InlineData(SourceType.Strata, false)]
     public void ReportsKvCacheUsage(SourceType engine, bool expected) =>
         Assert.Equal(expected, EngineCapabilities.Has(engine, EngineCapability.KvCacheUsage));
 
     [Theory]
     [InlineData(SourceType.Vllm, true)]
     [InlineData(SourceType.LlamaCpp, false)]
+    [InlineData(SourceType.Strata, false)]
     public void HasActivationMap(SourceType engine, bool expected) =>
         Assert.Equal(expected, EngineCapabilities.Has(engine, EngineCapability.ActivationMap));
 
     [Theory]
     [InlineData(SourceType.Vllm, true)]
     [InlineData(SourceType.LlamaCpp, false)]
+    [InlineData(SourceType.Strata, false)]
     public void HasWarmupPhase(SourceType engine, bool expected) =>
         Assert.Equal(expected, EngineCapabilities.Has(engine, EngineCapability.WarmupPhase));
+
+    /// <summary>The flag that answers which probe is worth running, not what it found --
+    /// see ExpertHeatCapability for the probe result itself (not implemented until S5.1).</summary>
+    [Theory]
+    [InlineData(SourceType.Vllm, false)]
+    [InlineData(SourceType.LlamaCpp, false)]
+    [InlineData(SourceType.Strata, true)]
+    public void CanProbeExpertHeat_IsStrataOnly(SourceType engine, bool expected) =>
+        Assert.Equal(expected, EngineCapabilities.CanProbeExpertHeat(engine));
 
     [Theory]
     [InlineData(SourceType.Vllm, "vLLM")]

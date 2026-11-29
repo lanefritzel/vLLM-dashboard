@@ -29,6 +29,12 @@ public static class EngineCapabilities
     public static bool Has(SourceType engine, EngineCapability capability) =>
         _capabilities.TryGetValue(engine, out var set) && set.Contains(capability);
 
+    /// <summary>Whether a probe of this engine's saved expert ranking is worth running --
+    /// answers which probe to attempt, not what it found. The result of running that probe
+    /// (not implemented until plan S5.1) belongs on <see cref="ExpertHeatCapability"/>, never here,
+    /// because it is a fact about one model on one instance, not a static engine claim.</summary>
+    public static bool CanProbeExpertHeat(SourceType engine) => engine == SourceType.Strata;
+
     /// <summary>The flag this engine's argv uses for a recipe's served model name.</summary>
     public static string ServedNameFlag(SourceType engine) =>
         engine == SourceType.LlamaCpp ? EngineFlags.LlamaCppAlias : EngineFlags.VllmServedModelName;

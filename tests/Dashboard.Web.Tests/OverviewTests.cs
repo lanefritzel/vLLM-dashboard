@@ -91,4 +91,16 @@ public class OverviewTests : BunitContext
         Assert.Contains("doesn't report KV cache usage", cut.Markup);
         Assert.DoesNotContain("id=\"ov2-kv-spark\"", cut.Markup);
     }
+
+    [Fact]
+    public void Strata_HasNoActivationMap_ButGetsAReasonBearingCalloutInstead()
+    {
+        // S1.3: Strata can't be fed into the vLLM-only activation map (a different plugin,
+        // a different quantity), but the page must never render a blank/empty section where
+        // llama.cpp's absence is silent and correct -- Strata's is a probe not run yet.
+        var cut = RenderOverview(SourceType.Strata);
+
+        Assert.DoesNotContain("nm-canvas", cut.Markup);
+        Assert.Contains("Expert heat not probed yet", cut.Markup);
+    }
 }
