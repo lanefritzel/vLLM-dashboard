@@ -130,4 +130,30 @@ public class EngineSplitTests
         Assert.DoesNotContain(result.SoftWarnings, i => i.Code == "gpu_memory_utilization_too_low");
         Assert.Contains(result.SoftWarnings, i => i.Code == "max_model_len_exceeds_model_limit");
     }
+
+    // ---- S1.6: a StrataRecipe is never scored by vLLM's VRAM/dtype heuristics ----
+
+    [Fact]
+    public void StrataRecipe_IsNeverScoredByVllmVramRules()
+    {
+        var model = new RecipeModel { Path = "/data/models/qwen" };
+        var server = new RecipeServer { ModelsDir = "/data/models", GpuName = "Intel Arc Pro B70", GpuMemGb = 32 };
+        var result = CompatibilityPass.Check(model, new StrataRecipe(), server);
+
+        var codes = result.HardBlocks.Select(i => i.Code).Concat(result.SoftWarnings.Select(i => i.Code));
+        foreach (var forbidden in new[]
+        {
+            "gpu_memory_utilization_too_low", "gpu_memory_utilization_out_of_range",
+            "dtype_auto_on_intel", "dtype_bfloat16_blocked_on_intel", "tensor_parallel_exceeds_gpu_count",
+        })
+            Assert.DoesNotContain(forbidden, codes);
+    }
+
+    [Fact]
+    public void StrataRecipe_SharedRulesStillApply()
+    {
+        var result = CompatibilityPass.CheckRecipe(new StrataRecipe { MaxModelLen = 0, ServedModelName = "-bad" }, PlainServer());
+        Assert.Contains(result.HardBlocks, i => i.Code == "max_model_len_not_positive");
+        Assert.Contains(result.HardBlocks, i => i.Code == "served_model_name_invalid");
+    }
 }
