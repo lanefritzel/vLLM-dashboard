@@ -28,6 +28,24 @@ public class EngineSplitTests
     }
 
     [Fact]
+    public void StrataRecipe_HasNoVllmOnlyDials()
+    {
+        string[] vllmOnly =
+        [
+            "GpuMemoryUtilization", "KvCacheDtype", "Dtype", "EnforceEager", "MaxNumBatchedTokens",
+            "BlockSize", "SpeculativeDecoding", "SpeculativeTokens", "EnableAutoToolChoice",
+            "ToolCallParser", "ReasoningParser",
+        ];
+        var names = typeof(StrataRecipe).GetProperties().Select(p => p.Name).ToHashSet();
+        foreach (var dial in vllmOnly)
+            Assert.DoesNotContain(dial, names);
+    }
+
+    [Fact]
+    public void StrataRecipe_HasNoLlamaCppOnlyDials() =>
+        Assert.DoesNotContain("GpuLayers", typeof(StrataRecipe).GetProperties().Select(p => p.Name));
+
+    [Fact]
     public void SharedBase_HoldsOnlyTheFieldsBothEnginesUse()
     {
         var names = typeof(Recipe).GetProperties().Select(p => p.Name).Where(n => n != "EqualityContract").OrderBy(n => n);
@@ -35,6 +53,7 @@ public class EngineSplitTests
         Assert.True(typeof(Recipe).IsAbstract);
         Assert.True(typeof(VllmRecipe).IsSubclassOf(typeof(Recipe)));
         Assert.True(typeof(LlamaCppRecipe).IsSubclassOf(typeof(Recipe)));
+        Assert.True(typeof(StrataRecipe).IsSubclassOf(typeof(Recipe)));
     }
 
     // ---- factory ----

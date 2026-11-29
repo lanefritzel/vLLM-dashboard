@@ -82,6 +82,34 @@ public static class LlamaCppGpuLayersExtensions
     };
 }
 
+/// <summary>Strata's dial set. Every name here maps to a key the real captured
+/// GET /config advertises (tests/fixtures/strata/config.json, captured 2026-11-28):
+/// these are config keys, not argv flags, which is why S1.5's StrataConfigPlan emits a
+/// key/value plan rather than a command line. AnthropicThinking and EffortPosition are
+/// left as string? rather than a dedicated enum, matching this file's existing treatment
+/// of <see cref="VllmRecipe.Dtype"/> and <see cref="VllmRecipe.KvCacheDtype"/> -- a small
+/// fixed vocabulary the engine itself validates, not the app. The inherited
+/// <see cref="Recipe.MaxModelLen"/> and <see cref="Recipe.ServedModelName"/> are not used
+/// to build a Strata plan: context length comes from the model pack (GET /props), not a
+/// dial, and the served name is ModelAlias below, a config key rather than an argv flag.</summary>
+public sealed record StrataRecipe : Recipe
+{
+    public string? ModelAlias { get; init; }
+    public double? Temperature { get; init; }
+    public double? TopP { get; init; }
+    public double? TopK { get; init; }
+    public double? MinP { get; init; }
+    public int? ReasoningBudgetTokens { get; init; }
+    public string? AnthropicThinking { get; init; }
+    public string? EffortPosition { get; init; }
+    public bool? FitMaxTokens { get; init; }
+    public bool? Mtp { get; init; }
+    public bool? LazyLoad { get; init; }
+    public int? IdleUnloadSeconds { get; init; }
+    public int? EngineSilenceSeconds { get; init; }
+    public int? VramReserveMib { get; init; }
+}
+
 public sealed record RecipeExtraArg(string Key, string? Value);
 
 public sealed record RecipeEnvOverride(string Key, string Value);
