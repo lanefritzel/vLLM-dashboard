@@ -45,9 +45,23 @@ public class EngineCapabilitiesTests
     [Fact]
     public void Options_AreTheUserSelectableEngines_VllmFirst()
     {
-        Assert.Equal(["vllm", "llamacpp"], EngineCapabilities.Options.Select(o => o.Storage));
+        Assert.Equal(["vllm", "llamacpp", "strata"], EngineCapabilities.Options.Select(o => o.Storage));
         Assert.Equal(SourceType.Vllm, EngineCapabilities.DefaultEngine.Type);
     }
+
+    [Theory]
+    [InlineData("strata", true)]
+    [InlineData("Strata", false)]
+    [InlineData("strtata", false)]
+    public void IsKnownEngine_RejectsStrataTypos_AndTheCapitalisedLabel(string value, bool expected) =>
+        Assert.Equal(expected, EngineCapabilities.IsKnownEngine(value));
+
+    /// <summary>FromStorage maps anything unrecognised to vLLM -- deliberate, for old rows, but it
+    /// means a stored typo becomes a silent vLLM instance. IsKnownEngine is the only guard, and this
+    /// pins the trap for a Strata typo specifically so it stays visible.</summary>
+    [Fact]
+    public void FromStorage_MapsAStrataTypoToVllm_SilentlyByDesign() =>
+        Assert.Equal(SourceType.Vllm, SourceTypeExtensions.FromStorage("strtata"));
 
     [Fact]
     public void EveryOption_RoundTripsThroughStorage_IsKnown_AndHasALabel()
@@ -61,11 +75,26 @@ public class EngineCapabilitiesTests
         }
     }
 
+    /// <summary>Strata is attach-only in this phase (Shape A: the owner runs it, the dashboard
+    /// watches it over HTTP -- confirmed S0.3, decided S1.5), so ArgBuilderFactory correctly
+    /// refuses it with NotSupportedException until a process-respawn builder lands in S4.1. The
+    /// picker can still offer an engine it cannot deploy, as long as that is a named, deliberate
+    /// exception and not every option silently falling through.</summary>
+    private static readonly SourceType[] AttachOnlyEngines = [SourceType.Strata];
+
     [Fact]
-    public void EveryOption_HasAnArgBuilder_SoThePickerNeverOffersAnEngineThatCantDeploy()
+    public void EveryOption_HasAnArgBuilder_OrIsKnownToBeAttachOnly()
     {
         foreach (var o in EngineCapabilities.Options)
+        {
+            if (AttachOnlyEngines.Contains(o.Type))
+            {
+                Assert.Throws<NotSupportedException>(() => new ArgBuilderFactory().Create(o.Type));
+                continue;
+            }
+
             Assert.Equal(o.Type, new ArgBuilderFactory().Create(o.Type).Engine);
+        }
     }
 
     [Fact]

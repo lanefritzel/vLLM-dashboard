@@ -45,6 +45,7 @@ public static class EngineCapabilities
     [
         new(SourceType.Vllm, SourceType.Vllm.ToStorage(), "vLLM"),
         new(SourceType.LlamaCpp, SourceType.LlamaCpp.ToStorage(), "llama.cpp"),
+        new(SourceType.Strata, SourceType.Strata.ToStorage(), "Strata"),
     ];
 
     /// <summary>What a new instance starts as.</summary>
