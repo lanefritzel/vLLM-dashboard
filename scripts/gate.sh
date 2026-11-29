@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # The honest gate: build -> unit tests -> smoke. One command, non-zero exit on
 # any failure. Every later phase's Definition of done builds on this passing.
+# Per-engine smoke sections are composed from scripts/gate-<engine>.sh -- run one
+# of those alone while iterating on that engine, instead of the full gate.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -19,9 +21,8 @@ if [ ! -d "$venv_dir" ]; then
   python3 -m venv "$venv_dir"
 fi
 
-section "smoke: fake-vllm scripted conversation"
-"$venv_dir/bin/pip" install --quiet -r "$repo_root/tests/fake-vllm/requirements-test.txt"
-"$venv_dir/bin/python" -m pytest "$repo_root/tests/fake-vllm" -v
+bash "$repo_root/scripts/gate-vllm.sh"
+bash "$repo_root/scripts/gate-llamacpp.sh"
 
 section "supervisor unit tests"
 "$venv_dir/bin/pip" install --quiet -r "$repo_root/supervisor/tests/requirements-test.txt"
