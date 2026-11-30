@@ -11,9 +11,11 @@ public class MetricsSourceFactoryTests
     private sealed class RecordingHandler : HttpMessageHandler
     {
         public List<Uri> Requests { get; } = new();
+        public List<HttpRequestMessage> FullRequests { get; } = new();
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Requests.Add(request.RequestUri!);
+            FullRequests.Add(request);
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("") });
         }
     }
@@ -58,5 +60,37 @@ public class MetricsSourceFactoryTests
     {
         Assert.Equal("llamacpp", SourceType.LlamaCpp.ToStorage());
         Assert.Equal(SourceType.LlamaCpp, SourceTypeExtensions.FromStorage("llamacpp"));
+    }
+
+    /// <summary>S2.1: the factory's default arm would otherwise swallow Strata into the
+    /// vLLM source -- this is the row that fails loudly if someone reorders the switch
+    /// and the default arm starts matching Strata again.</summary>
+    [Fact]
+    public void Strata_ResolvesToTheStrataSource_NotTheVllmOne()
+    {
+        var source = new MetricsSourceFactory(new Factory(new RecordingHandler()))
+            .Create(new SourceInfo { Type = SourceType.Strata, MetricsUrl = "http://h:9999" });
+        Assert.IsType<StrataPrometheusSource>(source);
+        Assert.Equal(SourceType.Strata, source.Type);
+    }
+
+    /// <summary>S2.1: the vLLM path is unchanged (no Accept header, its existing,
+    /// pinned request) and the Strata path asks for the Prometheus dialect by header --
+    /// the query form (?format=prometheus) was deliberately not chosen, since it would
+    /// fight NormalizeMetricsUrl's blind "always append /metrics" behaviour.</summary>
+    [Fact]
+    public async Task Vllm_SendsNoAcceptHeader_StrataSendsThePrometheusDialectHeader()
+    {
+        var vllmHandler = new RecordingHandler();
+        await new MetricsSourceFactory(new Factory(vllmHandler))
+            .Create(new SourceInfo { Type = SourceType.Vllm, MetricsUrl = "http://h:9999" })
+            .ScrapeAsync();
+        Assert.Empty(vllmHandler.FullRequests.Single().Headers.Accept);
+
+        var strataHandler = new RecordingHandler();
+        await new MetricsSourceFactory(new Factory(strataHandler))
+            .Create(new SourceInfo { Type = SourceType.Strata, MetricsUrl = "http://h:9999" })
+            .ScrapeAsync();
+        Assert.Equal("text/plain; version=0.0.4", strataHandler.FullRequests.Single().Headers.Accept.ToString());
     }
 }
