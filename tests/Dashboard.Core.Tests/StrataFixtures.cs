@@ -7,6 +7,12 @@ namespace Dashboard.Core.Tests;
 /// so a test can assert against the engine's own advertised keys instead of a copy of them.</summary>
 internal static class StrataFixtures
 {
+    /// <summary>S2.2: reads a captured body verbatim (e.g. metrics_prometheus.txt,
+    /// metrics_json.json) so a test's expectations trace to the capture, never to the
+    /// parser's own output.</summary>
+    public static string Read(string fileName) =>
+        File.ReadAllText(Path.Combine(FindRepoRoot(), "tests", "fixtures", "strata", fileName));
+
     public static IReadOnlySet<string> ConfigKeys()
     {
         var path = Path.Combine(FindRepoRoot(), "tests", "fixtures", "strata", "config.json");
