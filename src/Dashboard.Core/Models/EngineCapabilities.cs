@@ -36,8 +36,9 @@ public static class EngineCapabilities
 
     /// <summary>Whether a probe of this engine's saved expert ranking is worth running --
     /// answers which probe to attempt, not what it found. The result of running that probe
-    /// (not implemented until plan S5.1) belongs on <see cref="ExpertHeatCapability"/>, never here,
-    /// because it is a fact about one model on one instance, not a static engine claim.</summary>
+    /// (S5.1's <c>StrataExpertHeatProbe</c>, in Dashboard.Infrastructure.Visualizer) belongs
+    /// on <see cref="ExpertHeatCapability"/>, never here, because it is a fact about one model
+    /// on one instance, not a static engine claim.</summary>
     public static bool CanProbeExpertHeat(SourceType engine) => engine == SourceType.Strata;
 
     /// <summary>Whether this engine takes the served name and the context length as argv

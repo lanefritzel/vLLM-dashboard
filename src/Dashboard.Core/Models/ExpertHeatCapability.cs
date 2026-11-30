@@ -10,10 +10,18 @@ public enum ExpertHeatState
     Unknown,
     /// <summary>A saved profile exists and is showable.</summary>
     Available,
-    /// <summary>No saved profile. Detail carries the engine's own sentence.</summary>
-    Absent,
+    /// <summary>S5.1: the endpoint answered 404 naming <c>expert_profile_save</c> -- this
+    /// model's config does not save a profile at all. The endpoint is reachable; it
+    /// answered. Never call this "unavailable", which implies a connection failure.</summary>
+    NotConfigured,
+    /// <summary>S5.1: configured (200, <c>configured: true</c>) but nothing saved yet
+    /// (<c>saved_at: null</c>) -- the profile is still being built.</summary>
+    NotSavedYet,
     /// <summary>A profile exists but exceeds the endpoint's own limits.</summary>
     TooLarge,
+    /// <summary>S5.1: the only state that is an actual connection failure -- the request
+    /// itself didn't succeed. Distinct from every other state, which is a real answer.</summary>
+    NotReachable,
 }
 
 /// <summary>State plus the human sentence to show with it.</summary>

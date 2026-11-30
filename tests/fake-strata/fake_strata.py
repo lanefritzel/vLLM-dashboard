@@ -25,6 +25,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 # handles them would be asserting an invented fact, not a captured one).
 STATES = ("unloaded", "idle", "reading", "generating")
 
+# S5.1: the four states /api/expert-heat can answer with -- see FakeStrataState.expert_heat_response.
+EXPERT_HEAT_STATES = ("not_configured", "not_saved_yet", "too_large", "available")
+
 HEALTH_BODY = {
     "status": "ok", "max_context": 131072, "images": False, "api_key": False,
     "image_generation": False, "loaded": True, "service": "strata",
@@ -80,10 +83,37 @@ class FakeStrataState:
     def __init__(self, model: str) -> None:
         self.model = model
         self.state = "idle"
+        # S5.1: the four states /api/expert-heat can be in. "not_configured" is the real
+        # captured 404 (tests/fixtures/strata/api_expert-heat.json) and the default -- the
+        # live instance's model does not save a profile, and this double starts the same way.
+        self.expert_heat_state = "not_configured"
+        self.expert_heat_every_min = 10
+        self.expert_heat_saved_at: str | None = None
+        self.expert_heat_layers = 48
+        self.expert_heat_experts = 512
 
     @property
     def loaded(self) -> bool:
         return self.state != "unloaded"
+
+    def expert_heat_response(self) -> tuple[int, dict]:
+        if self.expert_heat_state == "not_configured":
+            return 404, EXPERT_HEAT_BODY
+        if self.expert_heat_state == "not_saved_yet":
+            return 200, {"configured": True, "every_min": self.expert_heat_every_min, "saved_at": None}
+        if self.expert_heat_state == "too_large":
+            return 200, {
+                "configured": True, "every_min": self.expert_heat_every_min, "saved_at": self.expert_heat_saved_at,
+                "error": "the saved profile is too large to show",
+            }
+        # "available": rank[i] = i for a reproducible, uniquely-ranked cell per position --
+        # ranked equals layers*experts so every cell is ranked (no -1s) in this canned profile.
+        ranked = self.expert_heat_layers * self.expert_heat_experts
+        return 200, {
+            "configured": True, "every_min": self.expert_heat_every_min, "saved_at": self.expert_heat_saved_at,
+            "layers": self.expert_heat_layers, "experts": self.expert_heat_experts, "ranked": ranked,
+            "rank": list(range(ranked)),
+        }
 
     def prometheus_body(self) -> str:
         return PROMETHEUS_TEMPLATE.format(
@@ -156,7 +186,8 @@ def make_handler(state: FakeStrataState) -> type[BaseHTTPRequestHandler]:
             elif path == "/config":
                 self._json(200, CONFIG_BODY)
             elif path == "/api/expert-heat":
-                self._json(200, EXPERT_HEAT_BODY)
+                status, body = state.expert_heat_response()
+                self._json(status, body)
             elif path == "/metrics":
                 if self._wants_prometheus():
                     self._text(200, state.prometheus_body(), "text/plain; version=0.0.4; charset=utf-8")
@@ -178,6 +209,25 @@ def make_handler(state: FakeStrataState) -> type[BaseHTTPRequestHandler]:
                     return
                 state.state = new_state
                 self._json(200, {"state": state.state})
+            elif self.path == "/__test__/set-expert-heat":
+                # Test-only, same spirit as /__test__/set-state: drives S5.1-S5.3's four
+                # /api/expert-heat states without a real profile-saving model.
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length) or b"{}")
+                new_state = body.get("state")
+                if new_state not in EXPERT_HEAT_STATES:
+                    self._json(400, {"error": f"state must be one of {EXPERT_HEAT_STATES}"})
+                    return
+                state.expert_heat_state = new_state
+                if "every_min" in body:
+                    state.expert_heat_every_min = body["every_min"]
+                if "saved_at" in body:
+                    state.expert_heat_saved_at = body["saved_at"]
+                if "layers" in body:
+                    state.expert_heat_layers = body["layers"]
+                if "experts" in body:
+                    state.expert_heat_experts = body["experts"]
+                self._json(200, {"state": state.expert_heat_state})
             else:
                 self._json(404, {"error": "not found"})
 

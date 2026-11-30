@@ -97,9 +97,54 @@ def test_status_props_slots_config_and_expert_heat_match_the_captured_shapes():
         config = json.loads(get(port, "/config")[0])
         assert any(k["key"] == "idle_unload_s" for k in config["keys"])
 
-        # Confirmed live (S0): this model doesn't save an expert profile.
-        heat = json.loads(get(port, "/api/expert-heat")[0])
-        assert "error" in heat
+        # Confirmed live (S0): this model doesn't save an expert profile -- a real 404,
+        # same as the captured tests/fixtures/strata/api_expert-heat.json, not a 200
+        # wrapping an error body (a bug this double had until S5.1 fixed it here).
+        try:
+            get(port, "/api/expert-heat")
+            raise AssertionError("expected a 404")
+        except urllib.error.HTTPError as e:
+            assert e.code == 404
+            assert "expert_profile_save" in json.loads(e.read())["error"]["message"]
+    finally:
+        proc.kill()
+
+
+def test_expert_heat_not_saved_yet():
+    proc, port = start()
+    try:
+        post(port, "/__test__/set-expert-heat", {"state": "not_saved_yet", "every_min": 7})
+        body = json.loads(get(port, "/api/expert-heat")[0])
+        assert body == {"configured": True, "every_min": 7, "saved_at": None}
+    finally:
+        proc.kill()
+
+
+def test_expert_heat_too_large():
+    proc, port = start()
+    try:
+        post(port, "/__test__/set-expert-heat", {"state": "too_large", "saved_at": "2026-11-30T00:00:00Z"})
+        body = json.loads(get(port, "/api/expert-heat")[0])
+        assert body["saved_at"] == "2026-11-30T00:00:00Z"
+        assert "too large" in body["error"]
+        assert "rank" not in body
+    finally:
+        proc.kill()
+
+
+def test_expert_heat_available_with_a_canned_48x512_profile():
+    proc, port = start()
+    try:
+        post(port, "/__test__/set-expert-heat", {
+            "state": "available", "saved_at": "2026-11-30T00:00:00Z", "layers": 48, "experts": 512,
+        })
+        body = json.loads(get(port, "/api/expert-heat")[0])
+        assert body["layers"] == 48
+        assert body["experts"] == 512
+        assert body["ranked"] == 48 * 512
+        assert len(body["rank"]) == 48 * 512
+        assert body["rank"][0] == 0
+        assert body["rank"][-1] == 48 * 512 - 1
     finally:
         proc.kill()
 

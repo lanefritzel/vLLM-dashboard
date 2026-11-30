@@ -29,7 +29,8 @@ public class EngineCapabilitiesTests
         Assert.Equal(expected, EngineCapabilities.Has(engine, EngineCapability.WarmupPhase));
 
     /// <summary>The flag that answers which probe is worth running, not what it found --
-    /// see ExpertHeatCapability for the probe result itself (not implemented until S5.1).</summary>
+    /// see ExpertHeatCapability and StrataExpertHeatProbeTests for the probe result itself
+    /// (S5.1).</summary>
     [Theory]
     [InlineData(SourceType.Vllm, false)]
     [InlineData(SourceType.LlamaCpp, false)]

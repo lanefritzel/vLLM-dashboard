@@ -115,11 +115,13 @@ public class OverviewTests : BunitContext
     {
         // S1.3: Strata can't be fed into the vLLM-only activation map (a different plugin,
         // a different quantity), but the page must never render a blank/empty section where
-        // llama.cpp's absence is silent and correct -- Strata's is a probe not run yet.
+        // llama.cpp's absence is silent and correct. S5.1: with no Host configured on this
+        // test instance, the real probe (StrataExpertMap) answers NotReachable honestly --
+        // a different, equally real reason, not the old static placeholder text.
         var cut = RenderOverview(SourceType.Strata);
 
         Assert.DoesNotContain("nm-canvas", cut.Markup);
-        Assert.Contains("Expert heat not probed yet", cut.Markup);
+        cut.WaitForAssertion(() => Assert.Contains("no host configured yet", cut.Markup));
     }
 
     /// <summary>S3.2: deploy/stop/restart/swap are inert for an attached instance, and the

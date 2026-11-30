@@ -1,0 +1,61 @@
+@* S5.1: the probe-only state of the expert map -- S5.2-S5.8 add the actual rendered
+   ranking, the window/zoom and the live strip. This component only answers "what state
+   is the profile in", worded so "not configured" never reads as a connection failure. *@
+@using Dashboard.Core.Models
+@using Dashboard.Infrastructure.Persistence.V2
+@using Dashboard.Infrastructure.Proxy
+@using Dashboard.Infrastructure.Visualizer
+@inject IHttpClientFactory HttpClientFactory
+
+@if (_loading)
+{
+    <p class="text-muted">Checking Strata's saved expert ranking…</p>
+}
+else
+{
+    <Callout Tone="@Tone">@Message</Callout>
+}
+
+@code {
+    [Parameter, EditorRequired] public Instance Instance { get; set; } = null!;
+
+    private bool _loading = true;
+    private ExpertHeatState _state = ExpertHeatState.Unknown;
+    private string? _detail;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var baseUrl = ModelProxyService.BuildInferenceBaseUrl(Instance);
+        if (baseUrl is not null)
+        {
+            var result = await new StrataExpertHeatProbe(baseUrl, HttpClientFactory).ProbeAsync();
+            _state = result.State;
+            _detail = result.Detail;
+        }
+        else
+        {
+            _state = ExpertHeatState.NotReachable;
+            _detail = "This instance has no host configured yet.";
+        }
+
+        _loading = false;
+    }
+
+    private string Tone => _state == ExpertHeatState.NotReachable ? "danger" : "info";
+
+    // The endpoint's own caps (S5 doc section 5) -- static facts about the endpoint, not
+    // something the too-large response itself repeats, so they're added here rather than
+    // left out of a message that would otherwise just say "too large" with no scale.
+    private const string ExpertHeatCaps = "(limits: 512 layers, 4096 experts, 1,048,576 ranked pairs)";
+
+    private string Message => _state switch
+    {
+        ExpertHeatState.NotConfigured => _detail ?? "This model does not save its expert profile.",
+        ExpertHeatState.NotSavedYet => _detail ?? "The profile is still being built.",
+        ExpertHeatState.TooLarge => $"{_detail} {ExpertHeatCaps}",
+        ExpertHeatState.Available =>
+            $"A saved expert ranking exists ({_detail}). The map view for it isn't built yet.",
+        ExpertHeatState.NotReachable => _detail ?? "Could not reach this instance.",
+        _ => "Checking Strata's saved expert ranking…",
+    };
+}
