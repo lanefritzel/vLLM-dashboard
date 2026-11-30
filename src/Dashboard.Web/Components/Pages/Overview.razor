@@ -80,7 +80,19 @@ else
         <Callout Tone="danger">@_error</Callout>
     }
 
-    @if (_pendingDeployment is not null && !_swapOpen)
+    @if (IsAttachedInstance)
+    {
+        <div class="ui-toolbar" style="margin-bottom: var(--ui-space-3);">
+            <StatusPill Status="attached" />
+            <span class="text-muted">@AttachedReasonText</span>
+            <div class="ui-toolbar-spacer"></div>
+            <UiButton Variant="primary" Size="sm" Disabled="true" title="@AttachedReasonText">Swap</UiButton>
+            <UiButton Variant="secondary" Size="sm" Disabled="true" title="@AttachedReasonText">Stop</UiButton>
+            <UiButton Variant="secondary" Size="sm" Disabled="true" title="@AttachedReasonText">Restart</UiButton>
+            <UiButton Variant="secondary" Size="sm" Disabled="true" title="@AttachedReasonText">Deploy</UiButton>
+        </div>
+    }
+    else if (_pendingDeployment is not null && !_swapOpen)
     {
         <div class="ui-toolbar" style="margin-bottom: var(--ui-space-3);">
             <StatusPill Status="swapping" />
@@ -260,6 +272,14 @@ else
     /// or push to a canvas for one that would just show "not available".</summary>
     private IEnumerable<MetricsWidgetDefinition> ActiveWidgets =>
         _instance is null ? WidgetCatalog.Widgets : WidgetCatalog.Widgets.Where(w => w.IsAvailable(_instance.EngineType));
+
+    /// <summary>S3.2: an attached instance (Strata today, S0.3's Shape A) is served by a
+    /// process the dashboard didn't start, so deploy/stop/restart/swap have nothing to act
+    /// on -- rendered inert-with-a-reason rather than hidden, so a user can tell why.</summary>
+    private bool IsAttachedInstance => _instance is not null && EngineCapabilities.IsAttachOnly(_instance.EngineType);
+
+    private string AttachedReasonText =>
+        $"This instance is served by its own {EngineCapabilities.DisplayName(_instance!.EngineType)}.";
 
     private List<Model> _models = new();
     private List<Recipe> _recipes = new();

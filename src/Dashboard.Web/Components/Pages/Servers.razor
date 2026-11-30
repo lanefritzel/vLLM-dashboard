@@ -38,11 +38,12 @@ else
                      Description="@($"{server.DockerHost ?? "no Docker host"} · {server.GpuName ?? "no GPU set"} {(server.GpuCount > 1 ? $"x{server.GpuCount}" : "")} {(server.GpuMemGb is { } gb ? $"({gb} GB)" : "")} · models dir: {(string.IsNullOrWhiteSpace(server.ModelsDir) ? "—" : server.ModelsDir)}")"
                      HeaderActions="@ServerHeaderActions(server)"
                      Flush="true">
-                <TableShell Caption="@($"Engine Instances on {server.Label}")" ColumnCount="5"
+                <TableShell Caption="@($"Engine Instances on {server.Label}")" ColumnCount="6"
                             IsEmpty="@(!HasInstances(server.Id))"
                             EmptyTitle="No engine instances on this server yet">
                     <Header>
                         <th scope="col">Engine Instance</th>
+                        <th scope="col">Engine</th>
                         <th scope="col">Proxy slug</th>
                         <th scope="col">Port</th>
                         <th scope="col">Supervisor</th>
@@ -55,9 +56,10 @@ else
                             {
                                 <tr>
                                     <td>@instance.Label</td>
+                                    <td><Chip Static="true">@EngineCapabilities.DisplayName(instance.EngineType)</Chip></td>
                                     <td><code>@instance.ProxySlug</code></td>
                                     <td class="num">@instance.Port</td>
-                                    <td>@(instance.AdminUrl is null ? "needs supervisor registration" : instance.AdminUrl)</td>
+                                    <td>@SupervisorCellText(instance)</td>
                                     <td>
                                         <span class="ui-row-actions">
                                             <UiButton Variant="ghost" Size="sm" OnClick="@(() => OpenEditInstance(server, instance))">Edit</UiButton>
@@ -288,6 +290,15 @@ else
     }
 
     private bool HasInstances(int serverId) => _instancesByServer.TryGetValue(serverId, out var list) && list.Count > 0;
+
+    /// <summary>S3.1: an attach-only instance (Strata today) never gets a supervisor
+    /// registered -- that is permanent by design (S0.3's Shape A), not a pending step. The
+    /// "needs supervisor registration" wording is only honest for an engine that could
+    /// still get one, so an attached instance says what it actually is instead.</summary>
+    private static string SupervisorCellText(Instance instance) =>
+        EngineCapabilities.IsAttachOnly(instance.EngineType)
+            ? "attached (no supervisor)"
+            : instance.AdminUrl is null ? "needs supervisor registration" : instance.AdminUrl;
 
     private RenderFragment ServerHeaderActions(Server server) => @<text>
         <UiButton Variant="ghost" Size="sm" OnClick="@(() => OpenEditServer(server))">Edit</UiButton>

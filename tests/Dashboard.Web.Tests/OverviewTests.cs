@@ -119,4 +119,29 @@ public class OverviewTests : BunitContext
         Assert.DoesNotContain("nm-canvas", cut.Markup);
         Assert.Contains("Expert heat not probed yet", cut.Markup);
     }
+
+    /// <summary>S3.2: deploy/stop/restart/swap are inert for an attached instance, and the
+    /// page says why rather than hiding them -- a disabled button with no visible reason
+    /// would look the same as a broken one.</summary>
+    [Fact]
+    public void Strata_DeployStopRestartSwap_AreDisabledWithANamedReason_NotHidden()
+    {
+        var cut = RenderOverview(SourceType.Strata);
+
+        Assert.Contains("This instance is served by its own Strata.", cut.Markup);
+        foreach (var label in new[] { "Swap", "Stop", "Restart", "Deploy" })
+        {
+            var button = cut.FindAll("button").First(b => b.TextContent.Trim() == label);
+            Assert.True(button.HasAttribute("disabled"));
+            Assert.Equal("This instance is served by its own Strata.", button.GetAttribute("title"));
+        }
+    }
+
+    [Fact]
+    public void Vllm_DeployStopRestartSwap_AreNotDisabled_NoAttachedReasonShown()
+    {
+        var cut = RenderOverview(SourceType.Vllm);
+
+        Assert.DoesNotContain("is served by its own", cut.Markup);
+    }
 }

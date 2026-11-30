@@ -26,6 +26,10 @@ public static class StatusPresentation
 
         ["stopping"] = new("Stopping", "warn", null, true),
 
+        // S3.2: an attached instance (Strata today) is served by its own process --
+        // "attached" is a steady state, not a transition, so it gets no spinner.
+        ["attached"] = new("Attached", "info", null, false),
+
         ["idle"] = new("Idle", "muted", null, false),
         ["stopped"] = new("Stopped", "muted", null, false),
         ["disabled"] = new("Disabled", "muted", null, false),

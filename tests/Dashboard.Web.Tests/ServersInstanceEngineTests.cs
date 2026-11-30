@@ -170,4 +170,37 @@ public class ServersInstanceEngineTests : BunitContext
         Assert.Contains("ui-callout-success", callout);
         Assert.DoesNotContain("reports engine", callout);
     }
+
+    private static Instance Strata() => new()
+    {
+        Id = 4, ServerId = 1, Label = "strata", ProxySlug = "strata", Port = 8085, Engine = "strata",
+    };
+
+    /// <summary>S3.1: the instance table shows which engine a row is -- the badge is read
+    /// straight from EngineCapabilities.DisplayName, never a second hard-coded label.</summary>
+    [Fact]
+    public void InstanceRow_ShowsAnEngineBadge_ForEachEngine()
+    {
+        var cut = RenderPage(Llama(), Strata());
+        Assert.Contains(cut.FindAll(".ui-chip-static"), c => c.TextContent.Trim() == "llama.cpp");
+        Assert.Contains(cut.FindAll(".ui-chip-static"), c => c.TextContent.Trim() == "Strata");
+    }
+
+    /// <summary>S3.1: an attached instance (Strata, S0.3's Shape A) never gets a supervisor
+    /// registered -- that's permanent by design, so "needs supervisor registration" (which
+    /// implies a pending step) would be a false statement about it.</summary>
+    [Fact]
+    public void InstanceRow_ForAnAttachedEngine_SaysAttached_NotNeedsSupervisorRegistration()
+    {
+        var cut = RenderPage(Strata());
+        Assert.Contains("attached (no supervisor)", cut.Markup);
+        Assert.DoesNotContain("needs supervisor registration", cut.Markup);
+    }
+
+    [Fact]
+    public void InstanceRow_ForANonAttachedEngineWithNoAdminUrl_StillSaysNeedsSupervisorRegistration()
+    {
+        var cut = RenderPage(Llama());
+        Assert.Contains("needs supervisor registration", cut.Markup);
+    }
 }

@@ -92,14 +92,12 @@ public class EngineCapabilitiesTests
     /// refuses it with NotSupportedException until a process-respawn builder lands in S4.1. The
     /// picker can still offer an engine it cannot deploy, as long as that is a named, deliberate
     /// exception and not every option silently falling through.</summary>
-    private static readonly SourceType[] AttachOnlyEngines = [SourceType.Strata];
-
     [Fact]
     public void EveryOption_HasAnArgBuilder_OrIsKnownToBeAttachOnly()
     {
         foreach (var o in EngineCapabilities.Options)
         {
-            if (AttachOnlyEngines.Contains(o.Type))
+            if (EngineCapabilities.IsAttachOnly(o.Type))
             {
                 Assert.Throws<NotSupportedException>(() => new ArgBuilderFactory().Create(o.Type));
                 continue;
@@ -108,6 +106,15 @@ public class EngineCapabilitiesTests
             Assert.Equal(o.Type, new ArgBuilderFactory().Create(o.Type).Engine);
         }
     }
+
+    /// <summary>S3.2: the flag Overview reads to disable deploy/stop/restart/swap for an
+    /// attached instance.</summary>
+    [Theory]
+    [InlineData(SourceType.Vllm, false)]
+    [InlineData(SourceType.LlamaCpp, false)]
+    [InlineData(SourceType.Strata, true)]
+    public void IsAttachOnly_IsTrueOnlyForStrata(SourceType engine, bool expected) =>
+        Assert.Equal(expected, EngineCapabilities.IsAttachOnly(engine));
 
     [Fact]
     public void IsKnownEngine_IsDerivedFromTheOptions_NotASecondList()
