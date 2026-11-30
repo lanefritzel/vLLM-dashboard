@@ -26,7 +26,9 @@ internal sealed class PrometheusTextSource
         _emptyBodyError = emptyBodyError;
     }
 
-    private static string NormalizeMetricsUrl(string baseOrFull)
+    /// <summary>Shared with <see cref="StrataLiveStateReader"/>, which needs the same
+    /// trim-and-append-/metrics behaviour for its own, separate GET.</summary>
+    internal static string NormalizeMetricsUrl(string baseOrFull)
     {
         var s = baseOrFull.Trim().TrimEnd('/');
         return s.EndsWith("/metrics", StringComparison.OrdinalIgnoreCase) ? s : s + "/metrics";

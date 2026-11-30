@@ -17,15 +17,15 @@ namespace Dashboard.Web.Tests;
 /// render as data arrives, the same way production does via the real MetricsWidgetCatalog.</summary>
 public class OverviewTests : BunitContext
 {
-    private static Instance MakeInstance(SourceType engine) =>
-        new() { Id = 1, ServerId = 1, Label = "i", ProxySlug = "i", Engine = engine.ToStorage() };
+    private static Instance MakeInstance(SourceType engine, string? host = null) =>
+        new() { Id = 1, ServerId = 1, Label = "i", ProxySlug = "i", Engine = engine.ToStorage(), Host = host, Port = 8085 };
 
-    private IRenderedComponent<Overview> RenderOverview(SourceType engine)
+    private IRenderedComponent<Overview> RenderOverview(SourceType engine, Instance? instanceOverride = null, IHttpClientFactory? httpClientFactory = null)
     {
         Services.AddSingleton(ProxyStub.Create<IServerService>(h =>
             h["ListAsync"] = _ => Task.FromResult<IReadOnlyList<Server>>([new Server { Id = 1, Label = "s" }])));
         Services.AddSingleton(ProxyStub.Create<IInstanceService>(h =>
-            h["ListByServerAsync"] = _ => Task.FromResult<IReadOnlyList<Instance>>([MakeInstance(engine)])));
+            h["ListByServerAsync"] = _ => Task.FromResult<IReadOnlyList<Instance>>([instanceOverride ?? MakeInstance(engine)])));
         Services.AddSingleton(ProxyStub.Create<IModelService>(h =>
             h["ListByServerAsync"] = _ => Task.FromResult<IReadOnlyList<Model>>([])));
         Services.AddSingleton(ProxyStub.Create<IRecipeService>(h =>
@@ -46,11 +46,13 @@ public class OverviewTests : BunitContext
             new MetricsWidgetCatalog([new ThroughputWidgetSource(), new KvCacheWidgetSource()]));
         // vLLM has EngineCapability.ActivationMap (see EngineCapabilities), so Overview also renders
         // <NeuronMap> for it -- that component needs its own control service registered here too.
+        var httpFactory = httpClientFactory ?? ProxyStub.Create<IHttpClientFactory>();
         Services.AddSingleton(new VisualizerControlService(
             ProxyStub.Create<IVisualizerEndpointResolver>(),
-            ProxyStub.Create<IHttpClientFactory>(),
+            httpFactory,
             ProxyStub.Create<IConfigStore>(),
             NullLogger<VisualizerControlService>.Instance));
+        Services.AddSingleton(httpFactory);
         JSInterop.Mode = JSRuntimeMode.Loose;
 
         var cut = Render<Overview>();
@@ -143,5 +145,38 @@ public class OverviewTests : BunitContext
         var cut = RenderOverview(SourceType.Vllm);
 
         Assert.DoesNotContain("is served by its own", cut.Markup);
+    }
+
+    private sealed class FixtureHandler : System.Net.Http.HttpMessageHandler
+    {
+        // The live_state label names/shape match the real S0 capture (tests/fixtures/strata/
+        // metrics_prometheus.txt); trimmed here since only this one gauge matters to the test.
+        private const string Body = """
+            strata:live_state{model_name="m",state="unloaded"} 0
+            strata:live_state{model_name="m",state="idle"} 1
+            strata:live_state{model_name="m",state="reading"} 0
+            strata:live_state{model_name="m",state="generating"} 0
+            """;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(Body) });
+    }
+
+    private sealed class HttpFactory(System.Net.Http.HttpMessageHandler handler) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
+    }
+
+    /// <summary>S3.3: the live-state pill reflects a real read from the Strata-only poll,
+    /// not a hard-coded "attached" label -- this exercises the actual polling wiring, not
+    /// just the parser in isolation (StrataLiveStateTests covers that).</summary>
+    [Fact]
+    public void Strata_WithAReachableInstance_ShowsItsRealLiveState_NotJustAttached()
+    {
+        var cut = RenderOverview(SourceType.Strata,
+            instanceOverride: MakeInstance(SourceType.Strata, host: "strata.invalid"),
+            httpClientFactory: new HttpFactory(new FixtureHandler()));
+
+        cut.WaitForAssertion(() => Assert.Contains("Idle", cut.Markup), TimeSpan.FromSeconds(5));
     }
 }

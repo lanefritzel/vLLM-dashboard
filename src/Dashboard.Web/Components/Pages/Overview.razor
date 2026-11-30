@@ -7,6 +7,8 @@
 @using Dashboard.Core.Models
 @using Dashboard.Core.Supervisor
 @using Dashboard.Infrastructure.Persistence.V2
+@using Dashboard.Infrastructure.Proxy
+@using Dashboard.Infrastructure.Scrapers
 @using Dashboard.Web.Components.Overview
 @using Dashboard.Web.Metrics
 @using Microsoft.JSInterop
@@ -23,6 +25,7 @@
 @inject IBootReconciler Reconciler
 @inject IMetricsHistory History
 @inject IMetricsWidgetCatalog WidgetCatalog
+@inject IHttpClientFactory HttpClientFactory
 
 <PageTitle>Overview — vLLM Dashboard</PageTitle>
 
@@ -83,7 +86,7 @@ else
     @if (IsAttachedInstance)
     {
         <div class="ui-toolbar" style="margin-bottom: var(--ui-space-3);">
-            <StatusPill Status="attached" />
+            <StatusPill Status="@(_strataLiveState.Current ?? "unknown")" />
             <span class="text-muted">@AttachedReasonText</span>
             <div class="ui-toolbar-spacer"></div>
             <UiButton Variant="primary" Size="sm" Disabled="true" title="@AttachedReasonText">Swap</UiButton>
@@ -281,6 +284,41 @@ else
     private string AttachedReasonText =>
         $"This instance is served by its own {EngineCapabilities.DisplayName(_instance!.EngineType)}.";
 
+    // S3.3: Strata's own live-state readout, polled on its own cadence (independent of the
+    // normal metrics scrape -- deliberately never threaded through MetricsSnapshot, S2.7),
+    // with a grace window so a load/unload transition can't flash a wrong/blank reading.
+    private static readonly TimeSpan StrataLiveStatePollInterval = TimeSpan.FromSeconds(3);
+    private readonly StrataLiveStateDisplay _strataLiveState = new();
+    private System.Threading.Timer? _strataLiveStatePollTimer;
+    private bool _strataLiveStatePollRunning;
+
+    private async Task PollStrataLiveStateAsync()
+    {
+        if (_strataLiveStatePollRunning || _instance is null || !IsAttachedInstance) return;
+        _strataLiveStatePollRunning = true;
+        try
+        {
+            var baseUrl = ModelProxyService.BuildInferenceBaseUrl(_instance);
+            var read = baseUrl is null
+                ? null
+                : await new StrataLiveStateReader(baseUrl, HttpClientFactory).ReadAsync();
+            await InvokeAsync(() =>
+            {
+                _strataLiveState.Observe(read, DateTime.UtcNow);
+                StateHasChanged();
+            });
+        }
+        catch
+        {
+            // Circuit may be gone (page navigated away/closed) -- next tick either
+            // recovers or the timer gets disposed shortly after (mirrors PollReconcileAsync).
+        }
+        finally
+        {
+            _strataLiveStatePollRunning = false;
+        }
+    }
+
     private List<Model> _models = new();
     private List<Recipe> _recipes = new();
     private Deployment? _activeDeployment;
@@ -379,6 +417,12 @@ else
 
         _reconcilePollTimer = new System.Threading.Timer(
             _ => _ = PollReconcileAsync(), null, ReconcilePollInterval, ReconcilePollInterval);
+
+        if (IsAttachedInstance)
+        {
+            _strataLiveStatePollTimer = new System.Threading.Timer(
+                _ => _ = PollStrataLiveStateAsync(), null, TimeSpan.Zero, StrataLiveStatePollInterval);
+        }
     }
 
     private async Task PollReconcileAsync()
@@ -834,6 +878,8 @@ else
     {
         if (_reconcilePollTimer is not null)
             await _reconcilePollTimer.DisposeAsync();
+        if (_strataLiveStatePollTimer is not null)
+            await _strataLiveStatePollTimer.DisposeAsync();
         try
         {
             if (_hubJoinedSourceId is not null)
