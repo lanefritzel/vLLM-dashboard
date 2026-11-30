@@ -67,6 +67,14 @@ public static class ComposeSnippet
     {
         if (!EngineCapabilities.Options.Any(o => o.Type == r.Engine))
             throw new NotSupportedException($"No supervisor image exists for engine '{r.Engine}'.");
+        // S3.6: without this, an attach-only engine (Strata, S0.3's Shape A) would fall
+        // through to the vllm/llamacpp branching below -- the "vllm" check is false, so it
+        // would silently generate a Dockerfile.llamacpp-shaped block for an engine this app
+        // never builds or runs a supervisor for. There is genuinely no compose block to
+        // generate here: the owner runs Strata themselves.
+        if (EngineCapabilities.IsAttachOnly(r.Engine))
+            throw new NotSupportedException(
+                $"{EngineCapabilities.DisplayName(r.Engine)} is attach-only in this app -- there's no supervisor compose block to generate. Run it yourself and point the dashboard at it.");
 
         var vllm = r.Engine == SourceType.Vllm;
         var stateVolume = r.ServiceName + "-state";

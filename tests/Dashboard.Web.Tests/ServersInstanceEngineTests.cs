@@ -203,4 +203,30 @@ public class ServersInstanceEngineTests : BunitContext
         var cut = RenderPage(Llama());
         Assert.Contains("needs supervisor registration", cut.Markup);
     }
+
+    /// <summary>S3.6: picking Strata in the instance dialog must not call
+    /// ComposeSnippet.Generate (which would otherwise fall through to llama.cpp's shape) --
+    /// the dialog shows the attach-only explanation instead, never a wrong compose block.</summary>
+    [Fact]
+    public void InstanceDialog_ForStrata_ShowsTheAttachOnlyCallout_NeverAComposeBlock()
+    {
+        var cut = RenderPage();
+        cut.FindAll("button").First(b => b.TextContent.Trim() == "+ Add engine instance").Click();
+        cut.Find("#in-engine").Change("strata");
+
+        Assert.Contains("No compose snippet for an attached instance", cut.Markup);
+        Assert.DoesNotContain("docker-compose", cut.Markup);
+        Assert.DoesNotContain("Dockerfile.llamacpp", cut.Markup);
+    }
+
+    [Fact]
+    public void InstanceDialog_ForLlamaCpp_StillShowsAComposeBlock()
+    {
+        var cut = RenderPage();
+        cut.FindAll("button").First(b => b.TextContent.Trim() == "+ Add engine instance").Click();
+        cut.Find("#in-engine").Change("llamacpp");
+
+        Assert.DoesNotContain("No compose snippet for an attached instance", cut.Markup);
+        Assert.Contains("Dockerfile.llamacpp", cut.Markup);
+    }
 }

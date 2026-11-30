@@ -199,17 +199,29 @@ else
             </div>
 
             <div class="col-md-12">
-                <UiField Label="Compose snippet" For="in-snippet-gpu"
-                         Hint="Paste this into your own compose file to run this engine's supervisor. The dashboard never touches Docker.">
-                    <UiSelect Id="in-snippet-gpu" Value="@_snippetGpu.ToStorage()"
-                              ValueChanged="@(v => _snippetGpu = GpuVendorExtensions.FromStorage(v))">
-                        @foreach (var gpu in Enum.GetValues<GpuVendor>())
-                        {
-                            <option value="@gpu.ToStorage()">@ComposeSnippet.GpuLabel(gpu)</option>
-                        }
-                    </UiSelect>
-                </UiField>
-                <CodeBlock Code="@CurrentSnippet" Language="docker-compose.yml" />
+                @if (EngineCapabilities.IsAttachOnly(SourceTypeExtensions.FromStorage(_inEngine)))
+                {
+                    <Callout Tone="info" Title="No compose snippet for an attached instance">
+                        @EngineCapabilities.DisplayName(SourceTypeExtensions.FromStorage(_inEngine)) is served by
+                        its own process, outside this app -- there's no supervisor for the dashboard to build or
+                        run, so there's nothing to paste into a compose file. Point this instance's host/port at
+                        wherever it's already running.
+                    </Callout>
+                }
+                else
+                {
+                    <UiField Label="Compose snippet" For="in-snippet-gpu"
+                             Hint="Paste this into your own compose file to run this engine's supervisor. The dashboard never touches Docker.">
+                        <UiSelect Id="in-snippet-gpu" Value="@_snippetGpu.ToStorage()"
+                                  ValueChanged="@(v => _snippetGpu = GpuVendorExtensions.FromStorage(v))">
+                            @foreach (var gpu in Enum.GetValues<GpuVendor>())
+                            {
+                                <option value="@gpu.ToStorage()">@ComposeSnippet.GpuLabel(gpu)</option>
+                            }
+                        </UiSelect>
+                    </UiField>
+                    <CodeBlock Code="@CurrentSnippet" Language="docker-compose.yml" />
+                }
             </div>
 
             @if (!_instanceIsNew && _editingInstance!.AdminUrl is not null)

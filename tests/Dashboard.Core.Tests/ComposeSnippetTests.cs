@@ -161,9 +161,9 @@ public class ComposeSnippetTests
     }
 
     [Fact]
-    public void EveryEngineAndGpuCombination_ProducesASnippet_SameInputsSameText()
+    public void EveryNonAttachedEngineAndGpuCombination_ProducesASnippet_SameInputsSameText()
     {
-        foreach (var option in EngineCapabilities.Options)
+        foreach (var option in EngineCapabilities.Options.Where(o => !EngineCapabilities.IsAttachOnly(o.Type)))
             foreach (var gpu in Enum.GetValues<GpuVendor>())
             {
                 var a = ComposeSnippet.Generate(Req(option.Type, gpu));
@@ -176,5 +176,15 @@ public class ComposeSnippetTests
     public void AnEngineWithoutASupervisorImage_IsRejected()
     {
         Assert.Throws<NotSupportedException>(() => ComposeSnippet.Generate(Req(SourceType.Ollama, GpuVendor.None)));
+    }
+
+    /// <summary>S3.6: an attached engine (Strata, S0.3's Shape A) has no supervisor for this
+    /// app to build/run, so Generate must refuse rather than silently fall through to the
+    /// llama.cpp branch (its "vllm" check is false for every non-vLLM engine).</summary>
+    [Fact]
+    public void AnAttachOnlyEngine_IsRejected_RatherThanFallingThroughToLlamaCppsShape()
+    {
+        var ex = Assert.Throws<NotSupportedException>(() => ComposeSnippet.Generate(Req(SourceType.Strata, GpuVendor.None)));
+        Assert.Contains("attach-only", ex.Message);
     }
 }
