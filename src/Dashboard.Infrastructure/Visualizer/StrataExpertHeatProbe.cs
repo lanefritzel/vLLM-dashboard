@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Net;
 using System.Text.Json;
 using Dashboard.Core.Models;
@@ -7,7 +8,8 @@ namespace Dashboard.Infrastructure.Visualizer;
 /// <summary>S5.1: GET /api/expert-heat and classify the answer into the five states a
 /// reader actually needs distinguished -- see ExpertHeatState. "Unavailable" is reserved
 /// for NotReachable; every other state is an honest answer the engine gave, not a failure.
-/// This probe does not read rank[] -- that is S5.2/S5.3's job, once a state is Available.</summary>
+/// S5.2/S5.3: when the state is Available, the full profile (layers/experts/ranked/rank[])
+/// comes back too, for StrataExpertHeatFrameBuilder to convert.</summary>
 public sealed class StrataExpertHeatProbe
 {
     private readonly string _baseUrl;
@@ -58,15 +60,24 @@ public sealed class StrataExpertHeatProbe
         if (root.TryGetProperty("error", out var tooLargeErr))
             return new ExpertHeatCapability(ExpertHeatState.TooLarge, tooLargeErr.GetString() ?? "The saved profile is too large to show.");
 
+        var everyMinValue = root.TryGetProperty("every_min", out var em) ? em.GetInt32() : (int?)null;
         var savedAt = root.TryGetProperty("saved_at", out var sa) && sa.ValueKind != JsonValueKind.Null ? sa.GetString() : null;
         if (savedAt is null)
         {
-            var everyMin = root.TryGetProperty("every_min", out var em) ? em.GetInt32() : (int?)null;
             return new ExpertHeatCapability(ExpertHeatState.NotSavedYet,
-                everyMin is { } m ? $"The profile is still being built. It saves every {m} minutes." : "The profile is still being built.");
+                everyMinValue is { } m ? $"The profile is still being built. It saves every {m} minutes." : "The profile is still being built.",
+                EveryMin: everyMinValue);
         }
 
-        return new ExpertHeatCapability(ExpertHeatState.Available, $"Saved at {savedAt}.");
+        var layers = root.TryGetProperty("layers", out var l) ? l.GetInt32() : (int?)null;
+        var experts = root.TryGetProperty("experts", out var e) ? e.GetInt32() : (int?)null;
+        var ranked = root.TryGetProperty("ranked", out var r) ? r.GetInt32() : (int?)null;
+        var rank = root.TryGetProperty("rank", out var rk) && rk.ValueKind == JsonValueKind.Array
+            ? rk.EnumerateArray().Select(x => x.GetInt32()).ToArray()
+            : null;
+
+        return new ExpertHeatCapability(ExpertHeatState.Available, $"Saved at {savedAt}.",
+            EveryMin: everyMinValue, SavedAt: savedAt, Layers: layers, Experts: experts, Ranked: ranked, Rank: rank);
     }
 
     private static JsonDocument? TryParse(string body)

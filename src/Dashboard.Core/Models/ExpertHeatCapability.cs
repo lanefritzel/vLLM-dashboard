@@ -24,8 +24,13 @@ public enum ExpertHeatState
     NotReachable,
 }
 
-/// <summary>State plus the human sentence to show with it.</summary>
-public sealed record ExpertHeatCapability(ExpertHeatState State, string? Detail)
+/// <summary>State plus the human sentence to show with it. The profile fields (S5.2/S5.3)
+/// are populated only when <see cref="State"/> is <see cref="ExpertHeatState.Available"/> --
+/// everywhere else they stay null, same as the field just isn't in the engine's body.</summary>
+public sealed record ExpertHeatCapability(
+    ExpertHeatState State, string? Detail,
+    int? EveryMin = null, string? SavedAt = null, int? Layers = null, int? Experts = null,
+    int? Ranked = null, int[]? Rank = null)
 {
     public static ExpertHeatCapability Unknown { get; } = new(ExpertHeatState.Unknown, null);
 }
