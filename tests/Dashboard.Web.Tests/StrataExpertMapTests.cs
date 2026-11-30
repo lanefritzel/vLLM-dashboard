@@ -33,6 +33,22 @@ public class StrataExpertMapTests : BunitContext
         return Render<StrataExpertMap>(p => p.Add(c => c.Instance, instance));
     }
 
+    private sealed class PathRoutedHandler(string expertHeatBody, string metricsBody) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var body = request.RequestUri!.AbsolutePath.EndsWith("/metrics", StringComparison.Ordinal) ? metricsBody : expertHeatBody;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
+        }
+    }
+
+    private IRenderedComponent<StrataExpertMap> RenderWithTrafficStrip(string expertHeatBody, string metricsBody)
+    {
+        Services.AddSingleton<IHttpClientFactory>(new HttpFactory(new PathRoutedHandler(expertHeatBody, metricsBody)));
+        var instance = new Instance { Id = 1, ServerId = 1, Label = "i", ProxySlug = "i", Engine = "strata", Host = "h", Port = 9999 };
+        return Render<StrataExpertMap>(p => p.Add(c => c.Instance, instance));
+    }
+
     [Fact]
     public void NotConfigured_ShowsTheEnginesOwnSentence()
     {
@@ -68,6 +84,22 @@ public class StrataExpertMapTests : BunitContext
         cut.WaitForAssertion(() => Assert.Contains("2026-11-30T00:00:00Z", cut.Markup));
         Assert.Contains("Not this token, not this request", cut.Markup);
         Assert.DoesNotContain("ui-callout", cut.Markup);
+    }
+
+    [Fact]
+    public void Available_ShowsTheLiveTrafficStrip_FromARealReadNotTheExpertHeatBody()
+    {
+        const string expertHeat = """{"configured":true,"every_min":10,"saved_at":"2026-11-30T00:00:00Z","layers":1,"experts":2,"ranked":2,"rank":[0,1]}""";
+        const string metrics = """
+            {"requests":[{"hit_rate":null,"pcie_share":null,"ram_blobs":0,"file_blobs":0,"file_mb":0}],
+             "totals":{"requests":18,"prompt_tokens":250165,"output_tokens":7195},
+             "conversation_cache":{"enabled":false,"budget_mib":0,"slots":4,"parked":0,"bytes":0}}
+            """;
+        var cut = RenderWithTrafficStrip(expertHeat, metrics);
+
+        cut.WaitForAssertion(() => Assert.Contains("requests: 18", cut.Markup));
+        Assert.Contains("conversation cache: disabled", cut.Markup);
+        Assert.DoesNotContain("waiting for a reading", cut.Markup);
     }
 
     [Fact]

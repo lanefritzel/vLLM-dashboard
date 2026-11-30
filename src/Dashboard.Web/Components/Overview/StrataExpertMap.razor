@@ -32,6 +32,25 @@ else if (_state == ExpertHeatState.Available)
         <p class="ui-hint" style="margin: var(--ui-space-2) 0 0;">
             Not this token, not this request: a ranking the engine learned over its whole run.
         </p>
+
+        @* S5.7: the paired live strip -- traffic, not ranking. The ranking above moves every
+           @_everyMin minutes; without this the tile looks dead between saves. *@
+        <div class="ui-meta-row" style="margin-top: var(--ui-space-3);">
+            <span class="ui-stat-label" style="margin-right: var(--ui-space-2);">Live traffic (1s)</span>
+            @if (_strip is null)
+            {
+                <Chip Static="true">waiting for a reading…</Chip>
+            }
+            else
+            {
+                <Chip Static="true">hit rate: @FmtPct(_strip.HitRate)</Chip>
+                <Chip Static="true">PCIe share: @FmtPct(_strip.PcieShare)</Chip>
+                <Chip Static="true">RAM blobs: @(_strip.RamBlobs?.ToString() ?? "—")</Chip>
+                <Chip Static="true">file blobs: @(_strip.FileBlobs?.ToString() ?? "—")</Chip>
+                <Chip Static="true">requests: @(_strip.TotalRequests?.ToString("N0") ?? "—")</Chip>
+                <Chip Static="true">conversation cache: @(_strip.CacheEnabled ? $"{_strip.CacheSlots} slots" : "disabled")</Chip>
+            }
+        </div>
     </UiPanel>
 }
 else
@@ -56,6 +75,13 @@ else
     private List<Window> _windows = new();
     private int _winStart, _winEnd;
 
+    // S5.7: the live strip, polled on its own 1s cadence -- independent of the expert
+    // ranking's own save cadence (every_min), and independent of S3.3's live-state poll.
+    private static readonly TimeSpan TrafficStripPollInterval = TimeSpan.FromSeconds(1);
+    private System.Threading.Timer? _trafficStripTimer;
+    private bool _trafficStripPollRunning;
+    private StrataTrafficStrip? _strip;
+
     protected override async Task OnInitializedAsync()
     {
         var baseUrl = ModelProxyService.BuildInferenceBaseUrl(Instance);
@@ -72,6 +98,8 @@ else
                 _savedAt = result.SavedAt;
                 _everyMin = result.EveryMin;
                 BuildWindows();
+                _trafficStripTimer = new System.Threading.Timer(
+                    _ => _ = PollTrafficStripAsync(baseUrl), null, TimeSpan.Zero, TrafficStripPollInterval);
             }
         }
         else
@@ -82,6 +110,22 @@ else
 
         _loading = false;
     }
+
+    private async Task PollTrafficStripAsync(string baseUrl)
+    {
+        if (_disposed || _trafficStripPollRunning) return;
+        _trafficStripPollRunning = true;
+        try
+        {
+            var read = await new StrataTrafficStripReader(baseUrl, HttpClientFactory).ReadAsync();
+            await InvokeAsync(() => { _strip = read; StateHasChanged(); });
+        }
+        catch (JSDisconnectedException) { }
+        catch (Exception) { /* next tick either recovers or the timer gets disposed */ }
+        finally { _trafficStripPollRunning = false; }
+    }
+
+    private static string FmtPct(double? v) => v is { } x ? $"{x:P0}" : "—";
 
     /// <summary>S5.5: "all" plus 128-wide slices -- at ~900px wide, 512 columns is ~1.7px
     /// per expert (texture, not a reading); a narrower window is the readable view.</summary>
@@ -126,6 +170,8 @@ else
     public async ValueTask DisposeAsync()
     {
         _disposed = true;
+        if (_trafficStripTimer is not null)
+            await _trafficStripTimer.DisposeAsync();
         if (!_started) return;
         try { await JS.InvokeVoidAsync("exphm_stop"); }
         catch { /* circuit may already be gone */ }
