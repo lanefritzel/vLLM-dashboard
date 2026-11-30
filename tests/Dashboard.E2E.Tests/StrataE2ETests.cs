@@ -137,4 +137,40 @@ public class StrataE2ETests : IAsyncDisposable
         // poller (S3.3) should surface it within its own 3s cadence plus grace window.
         await page.Locator(".ui-status-pill:has-text('Idle')").WaitForAsync(new LocatorWaitForOptions { Timeout = 10000 });
     }
+
+    /// <summary>S5's phase exit test, leg 1 (section 11 of the S5 doc): "with fake-strata
+    /// serving a canned 48x512 profile the tile renders." The other two legs -- a real
+    /// profile-saving model on the card, and the current model's own 404 reason -- are
+    /// covered respectively by: not run (no scratch instance with such a model exists;
+    /// see the S5 Outline doc's recorded exit-test table) and
+    /// StrataExpertHeatProbeTests.NotFound_MapsToNotConfigured_WithTheEnginesOwnSentence,
+    /// which replays the real captured 404 body from tests/fixtures/strata/.</summary>
+    [Fact]
+    public async Task ExpertMap_WithACanned48x512Profile_RendersTheRealRankingThroughTheFullPipeline()
+    {
+        var port = await StartFakeStrataAsync("qwen-fake");
+        await SeedAttachedInstanceAsync(port);
+
+        using (var http = new HttpClient())
+        {
+            var payload = new StringContent(
+                """{"state":"available","saved_at":"2026-11-30T00:00:00Z","layers":48,"experts":512}""",
+                System.Text.Encoding.UTF8, "application/json");
+            var resp = await http.PostAsync($"http://127.0.0.1:{port}/__test__/set-expert-heat", payload);
+            resp.EnsureSuccessStatusCode();
+        }
+
+        var page = await _fixture.NewLoggedInPageAsync();
+        await page.GotoAsync(_fixture.BaseUrl + "/", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
+
+        // The real tile, not the S5.1 absence callout: the caption names the quantity, and
+        // the window picker appears because 512 experts is above the 128-wide slice threshold.
+        await page.Locator("text=learned ranking").WaitForAsync(new LocatorWaitForOptions { Timeout = 15000 });
+        await page.Locator("text=0-127").WaitForAsync();
+        await Assertions.Expect(page.Locator(".nm-canvas")).ToBeVisibleAsync();
+        await Assertions.Expect(page.Locator("text=Not this token, not this request")).ToBeVisibleAsync();
+
+        // S5.7: the paired live strip renders alongside the ranking, not after it.
+        await page.Locator("text=Live traffic (1s)").WaitForAsync();
+    }
 }
