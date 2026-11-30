@@ -152,6 +152,12 @@ public static class PrometheusParser
         return labelsBlock.Substring(start, end - start);
     }
 
+    /// <summary>S2.7's written refusal: Strata's own <c>strata:*</c> gauges (live_state,
+    /// live_tok_s, gpu_util, etc.) are deliberately absent from this switch and from
+    /// <see cref="ParsedModelMetrics"/>. MetricsSnapshot stays engine-neutral; a name only one
+    /// engine emits does not get a case here or a field there. Engine-only detail belongs on
+    /// the visualizer sink seam (SendSnapshotAsync(sourceId, json, ct), which already carries
+    /// a per-source payload with no shared schema) -- that is plan S6, not this switch.</summary>
     private static bool TryApply(string key, ParsedModelMetrics m, double value)
     {
         switch (key)
