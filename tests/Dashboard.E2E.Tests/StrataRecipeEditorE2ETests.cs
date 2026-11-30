@@ -58,11 +58,14 @@ public class StrataRecipeEditorE2ETests
     [Fact]
     public async Task Overview_ForAStrataInstance_ShowsAReasonBearingCallout_NotABlankOrAZero()
     {
+        // S5.1 (replacing the earlier static placeholder): this seeded instance has
+        // neither Host nor AdminUrl set, so StrataExpertMap's real probe can't reach it --
+        // the real reason, not the old "not probed yet" text this test used to wait for.
         await SeedStrataInstanceAndModelAsync();
         var page = await _fixture.NewLoggedInPageAsync();
         await page.GotoAsync(_fixture.BaseUrl + "/", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
 
-        await page.Locator("text=Expert heat not probed yet").WaitForAsync();
+        await page.Locator("text=This instance has no host configured yet.").WaitForAsync();
         var markup = await page.ContentAsync();
         Assert.DoesNotContain("Neuron map", markup);
     }
