@@ -23,6 +23,7 @@ fi
 
 bash "$repo_root/scripts/gate-vllm.sh"
 bash "$repo_root/scripts/gate-llamacpp.sh"
+bash "$repo_root/scripts/gate-strata.sh"
 
 section "supervisor unit tests"
 "$venv_dir/bin/pip" install --quiet -r "$repo_root/supervisor/tests/requirements-test.txt"
