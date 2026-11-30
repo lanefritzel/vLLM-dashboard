@@ -16,6 +16,10 @@ dotnet build
 section "unit tests"
 dotnet test
 
+section "neuron-map renderer tests (no browser)"
+node --test tests/Dashboard.Web.Tests/neuronmap-preview/palettes.test.js
+node --test tests/Dashboard.Web.Tests/neuronmap-preview/rank-mode.test.js
+
 venv_dir="$repo_root/.venv"
 if [ ! -d "$venv_dir" ]; then
   python3 -m venv "$venv_dir"

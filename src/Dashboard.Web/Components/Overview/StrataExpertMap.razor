@@ -1,15 +1,38 @@
-@* S5.1: the probe-only state of the expert map -- S5.2-S5.8 add the actual rendered
-   ranking, the window/zoom and the live strip. This component only answers "what state
-   is the profile in", worded so "not configured" never reads as a connection failure. *@
+@* S5.1: probes /api/expert-heat and words every absence state honestly. S5.4/S5.5/S5.6:
+   when a profile is Available, draws it via the shared Renderer in its 'rank' mode (S5.8:
+   over its own hub, exphm_*, never neuronmap_*/visualizer-hub), with an expert window and
+   labels naming the quantity and its staleness -- never "this token" or "this request". *@
 @using Dashboard.Core.Models
 @using Dashboard.Infrastructure.Persistence.V2
 @using Dashboard.Infrastructure.Proxy
 @using Dashboard.Infrastructure.Visualizer
+@implements IAsyncDisposable
 @inject IHttpClientFactory HttpClientFactory
+@inject IJSRuntime JS
 
 @if (_loading)
 {
     <p class="text-muted">Checking Strata's saved expert ranking…</p>
+}
+else if (_state == ExpertHeatState.Available)
+{
+    <UiPanel Title="Expert map" Description="@Caption">
+        @if (_windows.Count > 1)
+        {
+            <div class="ui-toolbar" style="margin-bottom: var(--ui-space-2);">
+                <span class="ui-stat-label">Experts</span>
+                @foreach (var w in _windows)
+                {
+                    <UiButton Variant="@(w.Start == _winStart ? "primary" : "secondary")" Size="sm"
+                              OnClick="@(() => SetWindowAsync(w.Start, w.End))">@w.Label</UiButton>
+                }
+            </div>
+        }
+        <div class="nm-frame"><canvas id="@_canvasId" class="nm-canvas" aria-label="Strata expert ranking by layer"></canvas></div>
+        <p class="ui-hint" style="margin: var(--ui-space-2) 0 0;">
+            Not this token, not this request: a ranking the engine learned over its whole run.
+        </p>
+    </UiPanel>
 }
 else
 {
@@ -19,9 +42,19 @@ else
 @code {
     [Parameter, EditorRequired] public Instance Instance { get; set; } = null!;
 
+    private readonly string _canvasId = "ehm-canvas-" + Guid.NewGuid().ToString("N")[..8];
     private bool _loading = true;
+    private bool _disposed;
+    private bool _started;
     private ExpertHeatState _state = ExpertHeatState.Unknown;
     private string? _detail;
+    private int _layers, _experts, _ranked;
+    private string? _savedAt;
+    private int? _everyMin;
+
+    private readonly record struct Window(string Label, int Start, int End);
+    private List<Window> _windows = new();
+    private int _winStart, _winEnd;
 
     protected override async Task OnInitializedAsync()
     {
@@ -31,6 +64,15 @@ else
             var result = await new StrataExpertHeatProbe(baseUrl, HttpClientFactory).ProbeAsync();
             _state = result.State;
             _detail = result.Detail;
+            if (_state == ExpertHeatState.Available)
+            {
+                _layers = result.Layers ?? 0;
+                _experts = result.Experts ?? 0;
+                _ranked = result.Ranked ?? 0;
+                _savedAt = result.SavedAt;
+                _everyMin = result.EveryMin;
+                BuildWindows();
+            }
         }
         else
         {
@@ -39,6 +81,54 @@ else
         }
 
         _loading = false;
+    }
+
+    /// <summary>S5.5: "all" plus 128-wide slices -- at ~900px wide, 512 columns is ~1.7px
+    /// per expert (texture, not a reading); a narrower window is the readable view.</summary>
+    private void BuildWindows()
+    {
+        const int sliceWidth = 128;
+        _windows = new List<Window> { new("All", 0, _experts) };
+        if (_experts > sliceWidth)
+        {
+            for (var start = 0; start < _experts; start += sliceWidth)
+            {
+                var end = Math.Min(start + sliceWidth, _experts);
+                _windows.Add(new Window($"{start}-{end - 1}", start, end));
+            }
+        }
+        _winStart = 0;
+        _winEnd = _experts;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_disposed || _started || _state != ExpertHeatState.Available) return;
+        try
+        {
+            _started = true;
+            await JS.InvokeVoidAsync("exphm_attach", _canvasId, "viridis");
+            await JS.InvokeVoidAsync("exphm_start");
+            await JS.InvokeVoidAsync("exphm_join", Instance.Id.ToString());
+        }
+        catch (JSDisconnectedException) { }
+        catch (Exception) { _started = false; }
+    }
+
+    private async Task SetWindowAsync(int start, int end)
+    {
+        _winStart = start; _winEnd = end;
+        try { await JS.InvokeVoidAsync("exphm_set_window", start, end); }
+        catch (JSDisconnectedException) { }
+        catch (Exception) { /* the window picker is a convenience; never break the tile */ }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        if (!_started) return;
+        try { await JS.InvokeVoidAsync("exphm_stop"); }
+        catch { /* circuit may already be gone */ }
     }
 
     private string Tone => _state == ExpertHeatState.NotReachable ? "danger" : "info";
@@ -53,9 +143,16 @@ else
         ExpertHeatState.NotConfigured => _detail ?? "This model does not save its expert profile.",
         ExpertHeatState.NotSavedYet => _detail ?? "The profile is still being built.",
         ExpertHeatState.TooLarge => $"{_detail} {ExpertHeatCaps}",
-        ExpertHeatState.Available =>
-            $"A saved expert ranking exists ({_detail}). The map view for it isn't built yet.",
         ExpertHeatState.NotReachable => _detail ?? "Could not reach this instance.",
         _ => "Checking Strata's saved expert ranking…",
     };
+
+    /// <summary>S5.6: names the quantity and its staleness -- a reader who has never read
+    /// the plan doc should be able to tell what this tile measures from this line alone.
+    /// The doc's residency line (resident expert slots vs. the shipped catalogue) reads a
+    /// different field -- /v1/status or the native metrics JSON's engine.expert_slots --
+    /// that this unit does not plumb; left out rather than guessed at.</summary>
+    private string Caption =>
+        $"Which experts each layer has been using -- learned ranking, saved every {_everyMin} min, saved at {_savedAt}. " +
+        $"{_ranked:N0} pairs ranked of {_layers * _experts:N0}.";
 }

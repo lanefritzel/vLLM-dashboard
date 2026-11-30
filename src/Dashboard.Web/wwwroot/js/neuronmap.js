@@ -129,9 +129,18 @@
     this.scale = opts.scale || 'layer';         // 'layer' | 'global'
     this.palette = PALETTE_BY_ID[opts.palette] || PALETTE_BY_ID[DEFAULT_PALETTE];
     this.onStats = opts.onStats || null;
+    // S5.4: 'activation' (default) is the existing vLLM behaviour -- accumulate-and-decay,
+    // boxed "hot" cells, loudness bar. 'rank' is Strata's: a rank is a stable value, not a
+    // flash, so setSnapshot replaces instead of accumulating, _frame skips the decay loop
+    // entirely, and no hot boxes are ever computed (a rank has no "busy for this word").
+    this.mode = opts.mode === 'rank' ? 'rank' : 'activation';
     this.rows = 64; this.cols = 136;
     this.heat = null; this.hot = []; this.hotAt = 0;
     this.layerMax = []; this.gmax = 0;
+    // S5.5: the expert window -- which columns of this.cols are actually drawn, and at what
+    // pixel width. Shading itself never changes with the window (it's already baked into
+    // each cell byte by the frame builder); only which slice is visible does.
+    this.winStart = 0; this.winEnd = this.cols;
     this.snaps = 0; this.fpsWindow = []; this.lastStats = 0;
     this.raf = 0; this.lastFrame = 0; this.dirty = true;
     this.off = document.createElement('canvas');
@@ -149,6 +158,17 @@
     this.neg = new Uint8Array(this.rows * this.cols);   // 1 = this cell was last pushed down (two-sided palette)
     this.off.width = this.cols; this.off.height = this.rows;
     this.img = this.off.getContext('2d').createImageData(this.cols, this.rows);
+    this.winStart = 0; this.winEnd = this.cols;
+  };
+
+  // S5.5: which columns are visible. The window never changes shading (already baked into
+  // each cell by the frame builder, globally) -- only what's drawn and at what pixel width,
+  // so the same expert can't appear a different colour depending on which window is open.
+  Renderer.prototype.setColumnWindow = function (start, end) {
+    start = Math.max(0, Math.min(this.cols, start | 0));
+    end = Math.max(start + 1, Math.min(this.cols, end | 0));
+    this.winStart = start; this.winEnd = end;
+    this.dirty = true; this._kick();
   };
 
   Renderer.prototype._resize = function () {
@@ -193,22 +213,32 @@
     for (l = 0; l < this.layerMax.length; l++) if (this.layerMax[l] > gmax) gmax = this.layerMax[l];
     this.gmax = gmax || 1;
 
+    var isRank = this.mode === 'rank';
     var sgn = s.sign ? atob(s.sign) : null;   // bit-packed, 1 = dominant direction is negative
     var hot = [];
     for (l = 0; l < this.rows; l++) {
-      var k = (this.scale === 'global' && this.layerMax[l] && gmax) ? this.layerMax[l] / gmax : 1;
+      // Rank mode is already globally normalised by the frame builder -- no per-layer
+      // rescale here, or the same expert would change colour depending on scale mode.
+      var k = (!isRank && this.scale === 'global' && this.layerMax[l] && gmax) ? this.layerMax[l] / gmax : 1;
       var cand = [];
       for (c = 0; c < this.cols; c++) {
         var v = (bin.charCodeAt(l * this.cols + c) / 255) * k;
         var i = l * this.cols + c;
-        if (v > this.heat[i]) {
+        if (isRank) {
+          // A rank is a stable value, not a flash: replace, don't max-accumulate, or an old
+          // profile's head keeps ghosting into a new one after it's rebuilt.
+          this.heat[i] = v;
+        } else if (v > this.heat[i]) {
           this.heat[i] = v;
           this.neg[i] = sgn ? ((sgn.charCodeAt(i >> 3) >> (7 - (i & 7))) & 1) : 0;
         }
-        if (v >= HOT_THRESHOLD) cand.push([v, c]);
+        // "Busy for this word" has no meaning for a ranking -- never box rank-mode cells.
+        if (!isRank && v >= HOT_THRESHOLD) cand.push([v, c]);
       }
-      cand.sort(function (a, b) { return b[0] - a[0]; });
-      for (c = 0; c < cand.length && c < HOT_PER_LAYER; c++) hot.push([l, cand[c][1]]);
+      if (!isRank) {
+        cand.sort(function (a, b) { return b[0] - a[0]; });
+        for (c = 0; c < cand.length && c < HOT_PER_LAYER; c++) hot.push([l, cand[c][1]]);
+      }
     }
     this.hot = hot; this.hotAt = performance.now();
     this.snaps++;
@@ -228,13 +258,21 @@
     var dt = this.lastFrame ? Math.min(250, t - this.lastFrame) : 16;
     if (dt < 30 && !this.dirty) { this._kick(); return; }   // ~30 fps cap
     this.lastFrame = t;
-    var decay = Math.pow(0.5, dt / HALF_LIFE_MS), alive = false, i, n = this.heat.length;
-    for (i = 0; i < n; i++) {
-      var h = this.heat[i] * decay;
-      if (h < 0.01) h = 0; else alive = true;
-      this.heat[i] = h;
+    var alive = false, boxesAlive = false;
+    if (this.mode === 'rank') {
+      // A rank is a stable value: no trail to fade. Decaying it would mean an old
+      // profile's head keeps glowing after a new one replaces it (setSnapshot already
+      // replaces, not accumulates, but decay would still erode a value nothing refreshes
+      // between the rare rebuilds), and there are never hot boxes to keep alive either.
+    } else {
+      var decay = Math.pow(0.5, dt / HALF_LIFE_MS), i, n = this.heat.length;
+      for (i = 0; i < n; i++) {
+        var h = this.heat[i] * decay;
+        if (h < 0.01) h = 0; else alive = true;
+        this.heat[i] = h;
+      }
+      boxesAlive = this.hot.length && (performance.now() - this.hotAt) < BOX_LIFE_MS;
     }
-    var boxesAlive = this.hot.length && (performance.now() - this.hotAt) < BOX_LIFE_MS;
     this._draw();
     this._stats();
     this.dirty = false;
@@ -254,13 +292,18 @@
       }
     }
     this.off.getContext('2d').putImageData(this.img, 0, 0);
+    // S5.5: draw only the windowed column slice [winStart, winEnd) of the off-screen
+    // image, scaled to fill the plot -- the window crops what's visible, never re-shades
+    // it (shading is already baked into each cell, globally, by the frame builder).
+    var winStart = Math.min(this.winStart, cols), winEnd = Math.max(winStart + 1, Math.min(this.winEnd, cols));
+    var winCols = winEnd - winStart;
     var plotX = LEFT + STRIP + GAP, plotW = W - plotX - BAR - GAP * 2, rowH = this.rowPx;
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(this.off, plotX, 4, plotW, rows * rowH);
+    ctx.drawImage(this.off, winStart, 0, winCols, rows, plotX, 4, plotW, rows * rowH);
     if (this.gap > 0) {   // thin background lines between neighbouring cells
-      var g = this.gap, cw = plotW / cols, gx, gy;
+      var g = this.gap, cw = plotW / winCols, gx, gy;
       ctx.fillStyle = '#0f1115';
-      for (gx = 1; gx < cols; gx++) ctx.fillRect(Math.round(plotX + gx * cw - g / 2), 4, g, rows * rowH);
+      for (gx = 1; gx < winCols; gx++) ctx.fillRect(Math.round(plotX + gx * cw - g / 2), 4, g, rows * rowH);
       for (gy = 1; gy < rows; gy++) ctx.fillRect(plotX, 4 + gy * rowH - Math.floor(g / 2), plotW, g);
     }
 
@@ -428,5 +471,56 @@
       localStorage.setItem('nm-open', value);
     } catch (e) {}
     return '';
+  };
+
+  // ---- S5.4/S5.5/S5.8: Strata expert-heat bridge -------------------------------------------
+  // Its own connection to its own hub (/expert-heat-hub, never /visualizer-hub), its own
+  // event names -- the structural separation S5.8 chose. Reuses the same Renderer with
+  // mode: 'rank', which is the actual S5.4 deliverable: a mode, not a fork of this file.
+  var ehConn = null, ehJoinedId = null, ehRenderer = null;
+
+  window.exphm_attach = function (canvasId, palette) {
+    var canvas = document.getElementById(canvasId);
+    if (!canvas) return false;
+    if (ehRenderer) ehRenderer.destroy();
+    ehRenderer = new Renderer(canvas, { mode: 'rank', scale: 'global', palette: palette || 'viridis', gap: currentGap() });
+    return true;
+  };
+
+  window.exphm_start = function () {
+    if (ehConn) { try { ehConn.stop(); } catch (e) {} ehConn = null; }
+    var c = new signalR.HubConnectionBuilder()
+      .withUrl('/expert-heat-hub')
+      .withAutomaticReconnect([0, 250, 1000, 5000, 10000])
+      .build();
+    c.on('expertHeatSnapshot', function (json) {
+      if (!ehRenderer) return;
+      try { ehRenderer.setSnapshot(typeof json === 'string' ? JSON.parse(json) : json); } catch (e) {}
+    });
+    c.onreconnected(function () { if (ehJoinedId) c.invoke('JoinSource', ehJoinedId).catch(function () {}); });
+    ehConn = c;
+    return c.start();
+  };
+
+  window.exphm_join = function (sourceId) {
+    ehJoinedId = sourceId;
+    if (ehConn && sourceId) return ehConn.invoke('JoinSource', sourceId).catch(function () {});
+    return Promise.resolve();
+  };
+
+  // S5.5: the expert window -- all, or one of four 128-wide slices for a 512-expert model.
+  // winCols stays the full data width; only the drawn slice changes.
+  window.exphm_set_window = function (start, end) {
+    if (ehRenderer) ehRenderer.setColumnWindow(start, end);
+  };
+
+  window.exphm_stop = function () {
+    var c = ehConn, id = ehJoinedId;
+    ehConn = null; ehJoinedId = null;
+    if (ehRenderer) { ehRenderer.destroy(); ehRenderer = null; }
+    if (c) {
+      var done = id ? c.invoke('LeaveSource', id).catch(function () {}) : Promise.resolve();
+      done.then(function () { try { c.stop(); } catch (e) {} });
+    }
   };
 })();
