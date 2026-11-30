@@ -95,10 +95,13 @@ public sealed record EngineOption(SourceType Type, string Storage, string Label)
 /// <summary>Something an engine either can or can't report/support -- see <see cref="EngineCapabilities"/>.</summary>
 public enum EngineCapability
 {
-    /// <summary>Left as-is for Strata in S1 (false, via the empty <c>_capabilities</c> entry) --
-    /// true for vLLM and llama.cpp today, which happens to be defensible for Strata too, but
-    /// S2.4 is the phase that decides it for real against the captured kv_cache_usage_perc
-    /// help text, not this phase.</summary>
+    /// <summary>S2.4's decided answer: false for Strata, kept false on purpose rather than left
+    /// over from S1. Strata's vllm:kv_cache_usage_perc sample is real (the scraper fills
+    /// MetricsSnapshot.KvPct from it honestly) but its own help text defines it as the running
+    /// request's share of its context, not vLLM's shared-pool quantity this capability's label
+    /// names -- so the card stays "not available" rather than relabel a different measurement
+    /// under the old name. Flips to true only together with a tile that names Strata's own
+    /// quantity (plan S3.4), never alone.</summary>
     KvCacheUsage,
     /// <summary>Per-layer activity of a dense model, streamed by the vLLM plugin that hooks its
     /// plugin entry point. Not the only per-layer view this dashboard could ever show -- see

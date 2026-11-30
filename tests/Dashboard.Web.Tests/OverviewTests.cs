@@ -93,6 +93,22 @@ public class OverviewTests : BunitContext
     }
 
     [Fact]
+    public async Task Strata_WhenASampleArrives_KvWidgetSaysUnavailable_ThroughputStillRenders()
+    {
+        // S2.4: Strata's vllm:kv_cache_usage_perc is the running request's share of its own
+        // context, not vLLM's shared-pool quantity the "KV cache" label names -- so the card
+        // stays honest and unavailable rather than relabel a different measurement under the
+        // old name. Flipping this waits for a tile that can name Strata's own quantity (S3.4).
+        var cut = RenderOverview(SourceType.Strata);
+
+        await cut.InvokeAsync(() => cut.Instance.OnSample(SampleJson(SourceType.Strata)));
+
+        Assert.Contains("id=\"ov2-throughput-spark\"", cut.Markup);
+        Assert.Contains("doesn't report KV cache usage", cut.Markup);
+        Assert.DoesNotContain("id=\"ov2-kv-spark\"", cut.Markup);
+    }
+
+    [Fact]
     public void Strata_HasNoActivationMap_ButGetsAReasonBearingCalloutInstead()
     {
         // S1.3: Strata can't be fed into the vLLM-only activation map (a different plugin,

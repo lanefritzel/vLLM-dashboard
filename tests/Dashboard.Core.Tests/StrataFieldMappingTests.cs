@@ -66,3 +66,21 @@ public class StrataFieldMappingTests
         // Mapped here (S2.3); what the zero means and whether it is ever surfaced is S2.5.
         Assert.Equal(0.0, Model().PreemptionsTotal);
 }
+
+/// <summary>S2.5: Strata emits vllm:num_preemptions_total -- the sample is not absent -- and
+/// its own help text says it does not preempt. A constant zero from an engine that declares
+/// it has no preemption concept is a true zero, distinct from ground rule 3's "absence is a
+/// finding, not a zero." The value is kept (StrataFieldMappingTests.PreemptionsTotal_...) but
+/// never built into a feature or presented as a health signal: as of 2026-11-30 nothing under
+/// src/Dashboard.Web mentions "preempt" at all (grep -rni "preempt" src/Dashboard.Web), which
+/// is why this unit is one test plus a paragraph rather than a UI change.</summary>
+public class StrataPreemptionsTests
+{
+    [Fact]
+    public void StrataPreemptions_AreAnExplainedZeroNotAnAbsence()
+    {
+        var model = PrometheusParser.Parse(StrataFixtures.Read("metrics_prometheus.txt")).PickPrimary();
+        Assert.NotNull(model);
+        Assert.Equal(0.0, model!.PreemptionsTotal);
+    }
+}
