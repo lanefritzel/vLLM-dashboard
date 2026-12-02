@@ -219,6 +219,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
             entity.Property(m => m.SourceType).HasMaxLength(20).IsRequired();
             entity.Property(m => m.Path).IsRequired();
             entity.Property(m => m.LoadFormat).IsRequired();
+            entity.Property(m => m.StrataQuant).HasMaxLength(100);
             entity.Property(m => m.Config).HasColumnType("jsonb");
             entity.Property(m => m.Status).HasMaxLength(20).IsRequired();
             entity.Property(m => m.CreatedAt).HasDefaultValueSql("now()");

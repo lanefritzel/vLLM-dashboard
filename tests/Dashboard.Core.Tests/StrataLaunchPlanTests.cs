@@ -28,15 +28,33 @@ public class StrataLaunchPlanTests
     public void StrataConfigPlan_EmitsNothingForUnsetDials() =>
         Assert.Empty(StrataConfigPlan.From(new StrataRecipe()));
 
+    /// <summary>S4.1: the gap this test used to pin (ArgBuilderFactory refusing Strata,
+    /// StrataArgvPreview always empty) is closed -- see StrataArgBuilderTests for the real
+    /// builder's own coverage, including the "never emits the four shared flags" contract.</summary>
     [Fact]
-    public void StrataDeploy_EmitsNoneOfTheFourSharedArgvFlags()
+    public void ArgBuilderFactory_BuildsStrataArgv_ViaTheRealProcessRespawnBuilder()
     {
-        var argv = StrataArgvPreview.For(new StrataRecipe { ModelAlias = "lab" });
-        foreach (var flag in new[] { EngineFlags.VllmServedModelName, EngineFlags.VllmMaxModelLen, EngineFlags.LlamaCppAlias, EngineFlags.LlamaCppCtxSize })
-            Assert.DoesNotContain(flag, argv);
+        var builder = new ArgBuilderFactory().Create(SourceType.Strata);
+        Assert.Equal(SourceType.Strata, builder.Engine);
+
+        var result = builder.Build(
+            new RecipeModel { Path = "/data/models/lab", StrataQuant = "iq3_xxs" },
+            new StrataRecipe { ModelAlias = "lab" },
+            new RecipeInstance { Port = 9999 },
+            new RecipeServer { ModelsDir = "/data/models" });
+
+        Assert.Contains("strata", result.Argv);
+        Assert.Contains("launch", result.Argv);
     }
 
     [Fact]
-    public void ArgBuilderFactory_RefusesStrata_UntilS4_1BuildsAProcessRespawnBuilder() =>
-        Assert.Throws<NotSupportedException>(() => new ArgBuilderFactory().Create(SourceType.Strata));
+    public void ArgBuilderFactory_StrataBuilder_RejectsANonStrataRecipe()
+    {
+        var builder = new ArgBuilderFactory().Create(SourceType.Strata);
+        Assert.Throws<ArgumentException>(() => builder.Build(
+            new RecipeModel { Path = "/data/models/lab" },
+            new VllmRecipe(),
+            new RecipeInstance(),
+            new RecipeServer { ModelsDir = "/data/models" }));
+    }
 }

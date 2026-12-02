@@ -26,6 +26,7 @@ public sealed class ArgBuilderFactory : IArgBuilderFactory
     {
         SourceType.Vllm => new VllmEngineBuilder(),
         SourceType.LlamaCpp => new LlamaCppEngineBuilder(),
+        SourceType.Strata => new StrataEngineBuilder(),
         _ => throw new NotSupportedException($"No arg builder for engine '{engine}'."),
     };
 
@@ -47,5 +48,15 @@ public sealed class ArgBuilderFactory : IArgBuilderFactory
             recipe is LlamaCppRecipe llama
                 ? LlamaCppArgBuilder.Build(model, llama, instance, server)
                 : throw new ArgumentException($"A llama.cpp deployment needs a {nameof(LlamaCppRecipe)}, got {recipe.GetType().Name}.", nameof(recipe));
+    }
+
+    private sealed class StrataEngineBuilder : IArgBuilder
+    {
+        public SourceType Engine => SourceType.Strata;
+
+        public ArgBuilderResult Build(RecipeModel model, Recipe recipe, RecipeInstance instance, RecipeServer server) =>
+            recipe is StrataRecipe strata
+                ? StrataArgBuilder.Build(model, strata, instance, server)
+                : throw new ArgumentException($"A Strata deployment needs a {nameof(StrataRecipe)}, got {recipe.GetType().Name}.", nameof(recipe));
     }
 }

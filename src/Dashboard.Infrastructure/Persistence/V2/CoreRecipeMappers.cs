@@ -64,6 +64,7 @@ internal static class CoreRecipeMappers
         Status = model.Status,
         SizeBytes = model.SizeBytes,
         ConfigMaxPositionEmbeddings = ReadNativeContextLength(model.Config),
+        StrataQuant = model.StrataQuant,
     };
 
     public static RecipeInstance ToCoreInstance(Instance instance) => new() { Port = instance.Port };

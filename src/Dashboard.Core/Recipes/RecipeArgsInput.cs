@@ -137,6 +137,11 @@ public sealed record RecipeModel
     /// <summary>From the model's parsed config.json, when present — drives the
     /// oversized-context-length soft-warning.</summary>
     public long? ConfigMaxPositionEmbeddings { get; init; }
+
+    /// <summary>The exact token Strata's own <c>--model</c> flag expects (e.g. "iq3_xxs",
+    /// "sq-10") — user-set on the model catalog entry, not detected. Null for a model
+    /// nobody has set this up for yet; every other engine's arg builder ignores it.</summary>
+    public string? StrataQuant { get; init; }
 }
 
 public sealed record RecipeInstance

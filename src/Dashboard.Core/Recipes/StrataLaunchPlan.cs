@@ -3,9 +3,9 @@ using System.Globalization;
 namespace Dashboard.Core.Recipes;
 
 /// <summary>What a Strata deployment needs that is not argv: the pack to serve, the
-/// alias to serve it under, and the config keys to set. Assembled into a command by the
-/// hosted supervisor (plan S4.1), never here -- Strata is attach-only (Shape A) in this
-/// phase, so <see cref="ArgBuilderFactory"/> correctly refuses to build argv for it.</summary>
+/// alias to serve it under, and the config keys to set. Assembled into a command by
+/// <see cref="StrataArgBuilder"/> (S4.1), which is the actual builder <see
+/// cref="ArgBuilderFactory"/> now hands back for <see cref="Dashboard.Core.Models.SourceType.Strata"/>.</summary>
 public sealed record StrataLaunchPlan
 {
     public required string ModelPath { get; init; }
@@ -46,15 +46,4 @@ public static class StrataConfigPlan
 
         return config;
     }
-}
-
-/// <summary>The argv a Strata deploy would emit today: always empty, because Strata takes
-/// its dials as config keys (<see cref="StrataConfigPlan"/>), never argv, and
-/// <see cref="ArgBuilderFactory"/> refuses to build argv for it at all in this phase. This
-/// exists so that fact is pinned by a test now, before S4.1 adds a process-respawn builder --
-/// whatever that builder emits, it must still never emit the four shared flags
-/// (--served-model-name, --max-model-len, --alias, --ctx-size).</summary>
-public static class StrataArgvPreview
-{
-    public static IReadOnlyList<string> For(StrataRecipe recipe) => Array.Empty<string>();
 }
