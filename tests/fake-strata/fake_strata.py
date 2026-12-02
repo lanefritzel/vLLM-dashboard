@@ -80,9 +80,9 @@ strata:live_state{{model_name="{model}",state="generating"}} {s_generating}
 
 
 class FakeStrataState:
-    def __init__(self, model: str) -> None:
+    def __init__(self, model: str, initial_state: str = "idle") -> None:
         self.model = model
-        self.state = "idle"
+        self.state = initial_state
         # S5.1: the four states /api/expert-heat can be in. "not_configured" is the real
         # captured 404 (tests/fixtures/strata/api_expert-heat.json) and the default -- the
         # live instance's model does not save a profile, and this double starts the same way.
@@ -197,6 +197,24 @@ def make_handler(state: FakeStrataState) -> type[BaseHTTPRequestHandler]:
                 self._json(404, {"error": "not found"})
 
         def do_POST(self) -> None:  # noqa: N802
+            # S4: real Strata chat completions, for the supervisor's smoke test (P06) once
+            # this double is spawned as a hosted child -- same shape as fake_llamacpp's.
+            if self.path == "/v1/chat/completions":
+                length = int(self.headers.get("Content-Length") or 0)
+                try:
+                    req = json.loads(self.rfile.read(length) or b"{}")
+                except json.JSONDecodeError:
+                    req = {}
+                requested_model = req.get("model")
+                if requested_model and requested_model != state.model:
+                    self._json(400, {"error": f"model {requested_model!r} != {state.model!r}"})
+                    return
+                self._json(200, {
+                    "id": "fake-strata-cmpl-0", "object": "chat.completion", "model": state.model,
+                    "choices": [{"index": 0, "finish_reason": "stop",
+                                 "message": {"role": "assistant", "content": "OK"}}],
+                })
+                return
             # Test-only state control, not part of Strata's real surface: lets S3.3's live-
             # state tests drive a transition without a real engine. Never exposed as a
             # dashboard-facing control -- see S3.2 (deploy/stop/restart/swap stay inert).
@@ -239,9 +257,11 @@ def main() -> None:
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8085)
     p.add_argument("--model", default="fake-strata-model")
+    p.add_argument("--initial-state", default="idle", choices=STATES,
+                   help="S4: boot straight into this state -- e.g. 'unloaded' to simulate a parked model")
     args = p.parse_args()
 
-    state = FakeStrataState(args.model)
+    state = FakeStrataState(args.model, initial_state=args.initial_state)
     server = ThreadingHTTPServer((args.host, args.port), make_handler(state))
     print(f"fake-strata: listening on {args.host}:{args.port}, model={args.model}", flush=True)
     server.serve_forever()

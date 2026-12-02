@@ -538,3 +538,98 @@ def test_version_fetch_backoff_resets_for_a_new_child(tmp_path, monkeypatch):
         assert len(calls) == 2  # the new pid is probed immediately, not held back by the old child's backoff
     finally:
         pm.stop()
+
+
+# --- S4: engine-aware deploys (Strata, hosted) ---
+
+FAKE_STRATA = str(Path(__file__).parent.parent.parent / "tests" / "fake-strata" / "fake_strata.py")
+
+
+def strata_argv(port: int, model: str, initial_state: str = "idle") -> list[str]:
+    # No --alias/--served-model-name token on purpose (S1/S4.3): Strata doesn't take one.
+    return [sys.executable, FAKE_STRATA, "--port", str(port), "--model", model, "--initial-state", initial_state]
+
+
+def test_strata_deploy_resolves_its_served_name_from_the_engine_not_argv(tmp_path):
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+    try:
+        ok = run(runner.deploy_and_wait(strata_argv(free_port(), "qwen-fake"), deployment_id="d1", health_timeout=15))
+        assert ok is True
+        states = [e.state for e in runner.events_for("d1")]
+        assert "warming_up" not in states and "loading" not in states  # S4.5: nothing to report but starting
+        assert states[0] == "starting" and states[-2:] == ["ready", "smoke"]
+        assert runner.state == "ready"
+        assert runner.last_smoke_ok is True  # the fake only answers OK when the model name matches
+    finally:
+        pm.stop()
+
+
+def test_strata_startup_tracker_never_invents_a_stage(tmp_path):
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+    try:
+        run(runner.deploy_and_wait(strata_argv(free_port(), "m"), deployment_id="d1", health_timeout=15))
+        states = [e.state for e in runner.events_for("d1")]
+        assert states == ["starting", "waiting_health", "ready", "smoke"]
+    finally:
+        pm.stop()
+
+
+def test_strata_version_is_read_from_props_build_info(tmp_path):
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+    try:
+        run(runner.deploy_and_wait(strata_argv(free_port(), "m"), deployment_id="d1", health_timeout=15))
+        assert runner.engine_info["version"] == "Strata FAKE-0.0.0"
+    finally:
+        pm.stop()
+
+
+def test_strata_deploy_that_stays_parked_ends_unloaded_not_failed(tmp_path):
+    """S4.6: a Strata server that answers /health 200 the whole time, with its model
+    deliberately parked, is not a deploy failure -- it must end "unloaded", distinct from
+    "failed", and the child must be left running (it is healthy, just not generating)."""
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+    try:
+        ok = run(runner.deploy_and_wait(
+            strata_argv(free_port(), "m", initial_state="unloaded"), deployment_id="d1", health_timeout=3,
+        ))
+        assert ok is True
+        assert runner.state == "unloaded"
+        states = [e.state for e in runner.events_for("d1")]
+        assert "failed" not in states
+        assert "ready" not in states
+        assert states[-1] == "unloaded"
+        assert pm.is_running()  # never killed -- it's healthy, just parked
+
+        store = StateStore(tmp_path / "state.json")
+        assert store.load().last_run_outcome == "unloaded"
+    finally:
+        pm.stop()
+
+
+def test_strata_not_yet_loaded_child_never_becomes_ready(tmp_path):
+    # Same scenario, phrased the other way round, matching the plan's own exit wording.
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+    try:
+        run(runner.deploy_and_wait(
+            strata_argv(free_port(), "m", initial_state="unloaded"), deployment_id="d1", health_timeout=3,
+        ))
+        assert runner.state != "ready"
+        assert runner.last_smoke_ok is None  # never smoke-tested a model that was never loaded
+    finally:
+        pm.stop()
+
+
+def test_strata_on_demand_smoke_test_resolves_the_name_from_props(tmp_path):
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+    try:
+        run(runner.deploy_and_wait(strata_argv(free_port(), "qwen-fake"), deployment_id="d1", health_timeout=15))
+        result = run(runner.run_smoke_test_now())
+        assert result.ok is True
+    finally:
+        pm.stop()

@@ -456,6 +456,33 @@ def test_llamacpp_status_reports_the_childs_build_as_version(tmp_path):
         pm.stop()
 
 
+def test_status_reports_the_engine_for_a_strata_supervisor(tmp_path):
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+    client = TestClient(create_app(pm, runner, StateStore(tmp_path / "state.json")))
+    assert client.get("/admin/status", headers=auth_headers()).json()["engine"] == {"name": "strata", "version": None}
+
+
+def test_strata_status_reports_the_childs_build_as_version(tmp_path):
+    import asyncio, socket
+    fake = str(Path(__file__).parent.parent.parent / "tests" / "fake-strata" / "fake_strata.py")
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+    client = TestClient(create_app(pm, runner, StateStore(tmp_path / "state.json")))
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    try:
+        # No --alias token (S4.3): Strata doesn't take one.
+        argv = [sys.executable, fake, "--port", str(port), "--model", "main"]
+        assert asyncio.run(runner.deploy_and_wait(argv, deployment_id="d1", health_timeout=10, smoke={"skip": True}))
+        assert client.get("/admin/status", headers=auth_headers()).json()["engine"] == {
+            "name": "strata", "version": "Strata FAKE-0.0.0",
+        }
+    finally:
+        pm.stop()
+
+
 def test_status_reports_capabilities(tmp_path):
     client = new_client(tmp_path)
     resp = client.get("/admin/status", headers=auth_headers())

@@ -29,7 +29,17 @@ from .gpu_backend import GpuBackend, GpuInfo, detect_backend
 from .log_store import DeploymentArchive
 from .process_manager import ProcessManager
 from .smoke_test import SmokeResult, resolve_smoke_config, run_smoke_test
-from .engines import VLLM, engine_info, extract_value, fetch_version, served_model_name as extract_served_model_name, tracker_for
+from .engines import (
+    STRATA,
+    VLLM,
+    engine_info,
+    extract_value,
+    fetch_version,
+    model_loaded,
+    resolve_served_model_name,
+    served_model_name as extract_served_model_name,
+    tracker_for,
+)
 from .state import StateStore, SupervisorState
 
 RELEASING_GPU_INITIAL_WAIT_SECONDS = 2.0
@@ -441,14 +451,16 @@ class DeployRunner:
             health_budget = max(1.0, health_timeout - startup_elapsed)
             healthy = False
             timed_out_while_alive = False
+            model_parked = False  # S4.6: Strata-only -- /health kept answering 200 with loaded=false
             elapsed = 0.0
             sub_timeout = min(HEALTH_HEARTBEAT_INTERVAL_SECONDS, health_budget)
             while elapsed < health_budget:
                 this_timeout = min(sub_timeout, health_budget - elapsed)
-                healthy, timed_out_while_alive = await asyncio.to_thread(
+                healthy, timed_out_while_alive, saw_parked = await asyncio.to_thread(
                     _wait_for_health, port, served_model_name, this_timeout, self._process_manager.is_running,
-                    cancel_event,
+                    cancel_event, self._engine,
                 )
+                model_parked = model_parked or saw_parked
                 elapsed += this_timeout
                 if healthy or not timed_out_while_alive or (cancel_event is not None and cancel_event.is_set()):
                     break
@@ -460,6 +472,23 @@ class DeployRunner:
                 # terminal "failed" that follows.
                 if elapsed < health_budget:
                     self._record(deployment_id, "waiting_health", {"elapsed_seconds": round(elapsed)})
+
+            if not healthy and model_parked:
+                # S4.6: the server came up and stayed healthy the whole wait -- it is simply
+                # serving a deliberately parked/lazy model (Strata only). That is not a deploy
+                # failure (the plan's own words: "unloaded and failed are distinguishable in
+                # the UI and in the state machine"), so this never reaches build_report/"failed"
+                # below, and the child is left running -- it is healthy, just not generating.
+                self._record(deployment_id, "unloaded")
+                self._last_failure_report = None
+                state = self._state_store.load() or SupervisorState()
+                state.last_argv = argv
+                state.last_run_outcome = "unloaded"
+                state.last_failure_report = None
+                self._state_store.save(state)
+                self._last_smoke_ok = None  # nothing loaded to smoke-test
+                self._post_ready_watcher = asyncio.create_task(self._watch_for_crash(deployment_id))
+                return True
 
             if not healthy:
                 report = build_report(
@@ -504,6 +533,11 @@ class DeployRunner:
             # to kill a running server over a bad canned-prompt answer.
             smoke_config = resolve_smoke_config(smoke)
             if smoke_config is not None:
+                if served_model_name is None:
+                    # S4.3: Strata never had a name from argv -- ask the engine, now that it's
+                    # actually up to answer (resolve_served_model_name is a no-op for every
+                    # other engine, which already got its name from argv above).
+                    served_model_name = await asyncio.to_thread(resolve_served_model_name, self._engine, port)
                 prompt, expect_substring = smoke_config
                 result = await asyncio.to_thread(run_smoke_test, port, served_model_name or "", prompt, expect_substring)
                 self._last_smoke_ok = result.ok
@@ -562,9 +596,11 @@ class DeployRunner:
         info = self._process_manager.info
         if self._state != "ready" or info is None or not self._process_manager.is_running():
             raise NotServingError(self._state)
-        served_model_name = extract_served_model_name(info.argv, self._engine) or ""
+        served_model_name = extract_served_model_name(info.argv, self._engine)
         port = _extract_port(info.argv)
-        result = await asyncio.to_thread(run_smoke_test, port, served_model_name)
+        if served_model_name is None:
+            served_model_name = await asyncio.to_thread(resolve_served_model_name, self._engine, port)
+        result = await asyncio.to_thread(run_smoke_test, port, served_model_name or "")
         self._last_smoke_ok = result.ok
         return result
 
@@ -757,40 +793,54 @@ def _quick_health_check(health_url: str) -> bool:
 
 def _wait_for_health(
     port: int, served_model_name: Optional[str], timeout: float, is_child_alive,
-    cancel_event: Optional[threading.Event] = None,
-) -> tuple[bool, bool]:
+    cancel_event: Optional[threading.Event] = None, engine: str = VLLM,
+) -> tuple[bool, bool, bool]:
     """Child alive (GET /health 200) and, when the argv names a served
     model, that name actually shows up in GET /v1/models -- not just that
     SOME model is listed (doc 5: "poll ... until the served model name ...
-    appears"). Returns (healthy, timed_out_while_alive) -- the second value
-    is what tells the caller "health_timeout" apart from "the child already
-    exited" (fail-fast: this returns the moment `is_child_alive()` goes
-    false, instead of sleeping out the rest of `timeout`). `cancel_event`
-    (P07) lets a pending Cancel wake this up within about a second instead
-    of waiting out the rest of `timeout` -- the return value in that case
-    is discarded anyway (asyncio delivers the CancelledError it's really
-    about once this call returns), so its exact shape doesn't matter."""
+    appears"). Returns (healthy, timed_out_while_alive, model_parked) -- the
+    second value is what tells the caller "health_timeout" apart from "the
+    child already exited" (fail-fast: this returns the moment
+    `is_child_alive()` goes false, instead of sleeping out the rest of
+    `timeout`). `cancel_event` (P07) lets a pending Cancel wake this up
+    within about a second instead of waiting out the rest of `timeout` --
+    the return value in that case is discarded anyway (asyncio delivers the
+    CancelledError it's really about once this call returns), so its exact
+    shape doesn't matter.
+
+    S4.6: for Strata, a 200 /health does not by itself mean the model is
+    loaded -- it can answer 200 while deliberately parked. `model_parked`
+    (the third value) is True whenever that happened at least once during
+    this wait, so the caller can tell "the server is healthy but its model
+    is parked" apart from a real failure. A no-op for every other engine,
+    whose own /health has no such split (200 already means loaded)."""
     deadline = time.monotonic() + timeout
     health_url = f"http://127.0.0.1:{port}/health"
     models_url = f"http://127.0.0.1:{port}/v1/models"
+    model_parked = False
     while time.monotonic() < deadline:
         if not is_child_alive():
-            return False, False
+            return False, False, model_parked
         if cancel_event is not None and cancel_event.is_set():
-            return False, True
+            return False, True, model_parked
         try:
             with urllib.request.urlopen(health_url, timeout=2) as resp:
                 if resp.status != 200:
                     time.sleep(HEALTH_POLL_INTERVAL_SECONDS)
                     continue
+                health_body = json.loads(resp.read()) if engine == STRATA else None
+            if engine == STRATA and not model_loaded(engine, health_body or {}):
+                model_parked = True
+                time.sleep(HEALTH_POLL_INTERVAL_SECONDS)
+                continue
             if served_model_name is None:
-                return True, True
+                return True, True, model_parked
             with urllib.request.urlopen(models_url, timeout=2) as resp:
                 data = json.loads(resp.read())
             names = [m.get("id") for m in data.get("data", [])]
             if served_model_name in names:
-                return True, True
+                return True, True, model_parked
         except (urllib.error.URLError, ConnectionError, TimeoutError, OSError, ValueError):
             pass
         time.sleep(HEALTH_POLL_INTERVAL_SECONDS)
-    return False, is_child_alive()
+    return False, is_child_alive(), model_parked
