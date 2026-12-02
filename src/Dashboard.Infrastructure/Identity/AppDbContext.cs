@@ -245,6 +245,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
             entity.Property(r => r.Dtype).IsRequired();
             entity.Property(r => r.ExtraArgs).HasColumnType("jsonb");
             entity.Property(r => r.ExtraEnv).HasColumnType("jsonb");
+            entity.Property(r => r.ModelAlias).HasMaxLength(200);
+            entity.Property(r => r.AnthropicThinking).HasMaxLength(50);
+            entity.Property(r => r.EffortPosition).HasMaxLength(50);
             entity.Property(r => r.CreatedAt).HasDefaultValueSql("now()");
             entity.HasIndex(r => new { r.ServerId, r.Name }).IsUnique();
             entity.HasOne(r => r.Server)

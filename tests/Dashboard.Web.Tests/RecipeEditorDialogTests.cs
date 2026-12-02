@@ -153,12 +153,12 @@ public class RecipeEditorDialogTests : BunitContext
     }
 
     [Fact]
-    public void Strata_HidesTheSizingBlock_AndShowsAReasonBearingCalloutInstead()
+    public void Strata_HidesTheVllmSizingBlock_AndShowsAReasonBearingCalloutInstead()
     {
         var cut = RenderEditor(SourceType.Strata);
         Assert.Empty(cut.FindAll("#rc-max-len"));
         Assert.DoesNotContain("Sizing", cut.Markup);
-        Assert.Contains("Strata's dials aren't edited here yet", cut.Markup);
+        Assert.Contains("No served name or context size here", cut.Markup);
     }
 
     [Fact]
@@ -167,6 +167,63 @@ public class RecipeEditorDialogTests : BunitContext
         var cut = RenderEditor(SourceType.Strata);
         foreach (var id in new[] { "rc-name", "rc-description", "rc-served-name" })
             Assert.NotEmpty(cut.FindAll("#" + id));
+    }
+
+    private static readonly string[] StrataDialIds =
+    [
+        "rc-strata-alias", "rc-strata-temp", "rc-strata-topp", "rc-strata-topk", "rc-strata-minp",
+        "rc-strata-budget", "rc-strata-thinking", "rc-strata-effort", "rc-strata-idle", "rc-strata-silence", "rc-strata-vram",
+    ];
+
+    [Fact]
+    public void Strata_ShowsItsOwnThirteenDials()
+    {
+        var cut = RenderEditor(SourceType.Strata);
+        foreach (var id in StrataDialIds)
+            Assert.NotEmpty(cut.FindAll("#" + id));
+        Assert.Contains("Fit max tokens", cut.Markup);
+        Assert.Contains("MTP", cut.Markup);
+        Assert.Contains("Lazy load", cut.Markup);
+    }
+
+    [Fact]
+    public void Vllm_NeverShowsTheStrataDials()
+    {
+        var cut = RenderEditor(SourceType.Vllm);
+        foreach (var id in StrataDialIds)
+            Assert.Empty(cut.FindAll("#" + id));
+    }
+
+    [Fact]
+    public void LlamaCpp_NeverShowsTheStrataDials()
+    {
+        var cut = RenderEditor(SourceType.LlamaCpp);
+        foreach (var id in StrataDialIds)
+            Assert.Empty(cut.FindAll("#" + id));
+    }
+
+    [Fact]
+    public void Strata_DialsPrefillFromTheRecipe_AndRoundTripThroughSave()
+    {
+        var recipe = new Recipe
+        {
+            Id = 4, ServerId = 1, Name = "r", ServedModelName = "main", MaxModelLen = 4096,
+            ModelAlias = "lab", Temperature = 0.7, IdleUnloadSeconds = 300, LazyLoad = true,
+        };
+        var cut = RenderEditor(SourceType.Strata, recipe);
+
+        Assert.Equal("lab", cut.Find("#rc-strata-alias").GetAttribute("value"));
+        Assert.Equal("0.7", cut.Find("#rc-strata-temp").GetAttribute("value"));
+        Assert.Equal("300", cut.Find("#rc-strata-idle").GetAttribute("value"));
+
+        cut.Find("#rc-strata-alias").Input("renamed-alias");
+        cut.Find("form#recipe-form").Submit();
+
+        var saved = Assert.Single(_saved);
+        Assert.Equal("renamed-alias", saved.ModelAlias);
+        Assert.Equal(0.7, saved.Temperature);
+        Assert.Equal(300, saved.IdleUnloadSeconds);
+        Assert.True(saved.LazyLoad);
     }
 
     [Fact]

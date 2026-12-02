@@ -52,14 +52,88 @@
             </UiField>
         </div>
 
-        @if (!EngineCapabilities.SetsNameAndContextViaArgv(Engine))
+        @if (Engine == SourceType.Strata)
         {
             <div class="col-md-12">
-                <Callout Tone="info" Title="Strata's dials aren't edited here yet">
-                    Context length comes from the model pack itself, not from a flag this form sends.
-                    Strata's own runtime dials (sampling, reasoning budget, idle unload, …) are config
-                    keys set directly on the instance — this recipe form doesn't edit them yet.
+                <Callout Tone="info" Title="No served name or context size here">
+                    Strata's served name is set via the alias dial below, and context length comes
+                    from the model pack itself — neither is a flag this form sends.
                 </Callout>
+            </div>
+            <div class="col-md-12"><div class="card-title mb-0">Identity &amp; sampling</div></div>
+            <div class="col-md-4">
+                <UiField Label="Alias (served name)" For="rc-strata-alias" Hint="Config key aliases -- blank leaves Strata's own default.">
+                    <UiInput Id="rc-strata-alias" Value="@(_modelAlias ?? "")" ValueChanged="@(v => _modelAlias = string.IsNullOrWhiteSpace(v) ? null : v)" />
+                </UiField>
+            </div>
+            <div class="col-md-4">
+                <UiField Label="Temperature" For="rc-strata-temp">
+                    <UiInput Id="rc-strata-temp" Type="number" step="0.01" Value="@_temperature?.ToString()" ValueChanged="@(v => _temperature = double.TryParse(v, out var n) ? n : null)" Placeholder="engine default" />
+                </UiField>
+            </div>
+            <div class="col-md-4">
+                <UiField Label="Top P" For="rc-strata-topp">
+                    <UiInput Id="rc-strata-topp" Type="number" step="0.01" Value="@_topP?.ToString()" ValueChanged="@(v => _topP = double.TryParse(v, out var n) ? n : null)" Placeholder="engine default" />
+                </UiField>
+            </div>
+            <div class="col-md-4">
+                <UiField Label="Top K" For="rc-strata-topk">
+                    <UiInput Id="rc-strata-topk" Type="number" step="1" Value="@_topK?.ToString()" ValueChanged="@(v => _topK = double.TryParse(v, out var n) ? n : null)" Placeholder="engine default" />
+                </UiField>
+            </div>
+            <div class="col-md-4">
+                <UiField Label="Min P" For="rc-strata-minp">
+                    <UiInput Id="rc-strata-minp" Type="number" step="0.01" Value="@_minP?.ToString()" ValueChanged="@(v => _minP = double.TryParse(v, out var n) ? n : null)" Placeholder="engine default" />
+                </UiField>
+            </div>
+
+            <div class="col-md-12"><div class="card-title mb-0">Reasoning</div></div>
+            <div class="col-md-4">
+                <UiField Label="Reasoning budget (tokens)" For="rc-strata-budget">
+                    <UiInput Id="rc-strata-budget" Type="number" Value="@_reasoningBudgetTokens?.ToString()" ValueChanged="@(v => _reasoningBudgetTokens = int.TryParse(v, out var n) ? n : null)" Placeholder="unset" />
+                </UiField>
+            </div>
+            <div class="col-md-4">
+                <UiField Label="Anthropic thinking" For="rc-strata-thinking">
+                    <UiInput Id="rc-strata-thinking" Value="@(_anthropicThinking ?? "")" ValueChanged="@(v => _anthropicThinking = string.IsNullOrWhiteSpace(v) ? null : v)" Placeholder="unset" />
+                </UiField>
+            </div>
+            <div class="col-md-4">
+                <UiField Label="Effort position" For="rc-strata-effort">
+                    <UiInput Id="rc-strata-effort" Value="@(_effortPosition ?? "")" ValueChanged="@(v => _effortPosition = string.IsNullOrWhiteSpace(v) ? null : v)" Placeholder="unset" />
+                </UiField>
+            </div>
+            <div class="col-md-4">
+                <label class="ui-label" style="display:flex; align-items:center; gap: var(--ui-space-2);">
+                    <input type="checkbox" checked="@(_fitMaxTokens ?? false)" @onchange="@(e => _fitMaxTokens = (bool)e.Value!)" /> Fit max tokens
+                </label>
+            </div>
+            <div class="col-md-4">
+                <label class="ui-label" style="display:flex; align-items:center; gap: var(--ui-space-2);">
+                    <input type="checkbox" checked="@(_mtp ?? false)" @onchange="@(e => _mtp = (bool)e.Value!)" /> MTP
+                </label>
+            </div>
+
+            <div class="col-md-12"><div class="card-title mb-0">Lifecycle &amp; memory</div></div>
+            <div class="col-md-3">
+                <label class="ui-label" style="display:flex; align-items:center; gap: var(--ui-space-2);">
+                    <input type="checkbox" checked="@(_lazyLoad ?? false)" @onchange="@(e => _lazyLoad = (bool)e.Value!)" /> Lazy load
+                </label>
+            </div>
+            <div class="col-md-3">
+                <UiField Label="Idle unload (s)" For="rc-strata-idle">
+                    <UiInput Id="rc-strata-idle" Type="number" Value="@_idleUnloadSeconds?.ToString()" ValueChanged="@(v => _idleUnloadSeconds = int.TryParse(v, out var n) ? n : null)" Placeholder="unset" />
+                </UiField>
+            </div>
+            <div class="col-md-3">
+                <UiField Label="Engine silence (s)" For="rc-strata-silence">
+                    <UiInput Id="rc-strata-silence" Type="number" Value="@_engineSilenceSeconds?.ToString()" ValueChanged="@(v => _engineSilenceSeconds = int.TryParse(v, out var n) ? n : null)" Placeholder="unset" />
+                </UiField>
+            </div>
+            <div class="col-md-3">
+                <UiField Label="VRAM reserve (MiB)" For="rc-strata-vram">
+                    <UiInput Id="rc-strata-vram" Type="number" Value="@_vramReserveMib?.ToString()" ValueChanged="@(v => _vramReserveMib = int.TryParse(v, out var n) ? n : null)" Placeholder="unset" />
+                </UiField>
             </div>
         }
         else
@@ -240,6 +314,20 @@
     private string? _toolCallParser;
     private string? _reasoningParser;
     private Dashboard.Core.Recipes.LlamaCppGpuLayers _gpuLayers;
+    private string? _modelAlias;
+    private double? _temperature;
+    private double? _topP;
+    private double? _topK;
+    private double? _minP;
+    private int? _reasoningBudgetTokens;
+    private string? _anthropicThinking;
+    private string? _effortPosition;
+    private bool? _fitMaxTokens;
+    private bool? _mtp;
+    private bool? _lazyLoad;
+    private int? _idleUnloadSeconds;
+    private int? _engineSilenceSeconds;
+    private int? _vramReserveMib;
     private List<(string Key, string Value)> _extraArgs = new();
     private List<(string Key, string Value)> _extraEnv = new();
 
@@ -271,6 +359,20 @@
         _toolCallParser = Model.ToolCallParser;
         _reasoningParser = Model.ReasoningParser;
         _gpuLayers = Dashboard.Core.Recipes.LlamaCppGpuLayersExtensions.FromStorage(Model.GpuLayers);
+        _modelAlias = Model.ModelAlias;
+        _temperature = Model.Temperature;
+        _topP = Model.TopP;
+        _topK = Model.TopK;
+        _minP = Model.MinP;
+        _reasoningBudgetTokens = Model.ReasoningBudgetTokens;
+        _anthropicThinking = Model.AnthropicThinking;
+        _effortPosition = Model.EffortPosition;
+        _fitMaxTokens = Model.FitMaxTokens;
+        _mtp = Model.Mtp;
+        _lazyLoad = Model.LazyLoad;
+        _idleUnloadSeconds = Model.IdleUnloadSeconds;
+        _engineSilenceSeconds = Model.EngineSilenceSeconds;
+        _vramReserveMib = Model.VramReserveMib;
         _extraArgs = ParseRows(Model.ExtraArgs);
         _extraEnv = ParseRows(Model.ExtraEnv);
 
@@ -317,6 +419,20 @@
         ToolCallParser = _toolCallParser,
         ReasoningParser = _reasoningParser,
         GpuLayers = Dashboard.Core.Recipes.LlamaCppGpuLayersExtensions.ToStorage(_gpuLayers),
+        ModelAlias = _modelAlias,
+        Temperature = _temperature,
+        TopP = _topP,
+        TopK = _topK,
+        MinP = _minP,
+        ReasoningBudgetTokens = _reasoningBudgetTokens,
+        AnthropicThinking = _anthropicThinking,
+        EffortPosition = _effortPosition,
+        FitMaxTokens = _fitMaxTokens,
+        Mtp = _mtp,
+        LazyLoad = _lazyLoad,
+        IdleUnloadSeconds = _idleUnloadSeconds,
+        EngineSilenceSeconds = _engineSilenceSeconds,
+        VramReserveMib = _vramReserveMib,
         ExtraArgs = SerializeRows(_extraArgs),
         ExtraEnv = SerializeRows(_extraEnv),
     };

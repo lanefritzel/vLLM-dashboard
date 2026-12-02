@@ -45,6 +45,28 @@ internal static class CoreRecipeMappers
             ExtraArgs = ParseExtraArgs(recipe.ExtraArgs),
             ExtraEnv = ParseExtraEnv(recipe.ExtraEnv),
         },
+        // ServedModelName/MaxModelLen are deliberately NOT read here (StrataRecipe's own doc
+        // comment): Strata's served name is ModelAlias, a config key, and its context length
+        // comes from the pack, not a dial.
+        SourceType.Strata => new StrataRecipe
+        {
+            ModelAlias = recipe.ModelAlias,
+            Temperature = recipe.Temperature,
+            TopP = recipe.TopP,
+            TopK = recipe.TopK,
+            MinP = recipe.MinP,
+            ReasoningBudgetTokens = recipe.ReasoningBudgetTokens,
+            AnthropicThinking = recipe.AnthropicThinking,
+            EffortPosition = recipe.EffortPosition,
+            FitMaxTokens = recipe.FitMaxTokens,
+            Mtp = recipe.Mtp,
+            LazyLoad = recipe.LazyLoad,
+            IdleUnloadSeconds = recipe.IdleUnloadSeconds,
+            EngineSilenceSeconds = recipe.EngineSilenceSeconds,
+            VramReserveMib = recipe.VramReserveMib,
+            ExtraArgs = ParseExtraArgs(recipe.ExtraArgs),
+            ExtraEnv = ParseExtraEnv(recipe.ExtraEnv),
+        },
         _ => throw new NotSupportedException($"No recipe mapping for engine '{engine}'."),
     };
 

@@ -43,6 +43,25 @@ public class Recipe
     /// LlamaCppGpuLayersExtensions.ToStorage/FromStorage. Unread for a vLLM recipe.</summary>
     public string GpuLayers { get; set; } = "auto";
 
+    // Strata-only (S4.1): config keys (StrataConfigPlan), never argv -- unread for a
+    // vLLM/llama.cpp recipe, same spirit as GpuLayers above. Null means "unset", mapped
+    // straight through rather than defaulted, so StrataConfigPlan.From emits nothing for it
+    // (its own "never a default value the engine didn't ask for" rule).
+    public string? ModelAlias { get; set; }
+    public double? Temperature { get; set; }
+    public double? TopP { get; set; }
+    public double? TopK { get; set; }
+    public double? MinP { get; set; }
+    public int? ReasoningBudgetTokens { get; set; }
+    public string? AnthropicThinking { get; set; }
+    public string? EffortPosition { get; set; }
+    public bool? FitMaxTokens { get; set; }
+    public bool? Mtp { get; set; }
+    public bool? LazyLoad { get; set; }
+    public int? IdleUnloadSeconds { get; set; }
+    public int? EngineSilenceSeconds { get; set; }
+    public int? VramReserveMib { get; set; }
+
     // 5 - Advanced (escape hatches) -- key/value rows as jsonb; blank value = boolean flag.
     public string ExtraArgs { get; set; } = "[]";
     public string ExtraEnv { get; set; } = "[]";

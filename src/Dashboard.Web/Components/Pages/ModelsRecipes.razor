@@ -151,6 +151,7 @@ else
 @if (_editingModel is not null)
 {
     <EditModelDialog Model="@_editingModel"
+                      Engine="@(_selectedInstance?.EngineType ?? SourceType.Vllm)"
                       OnCancelled="@(() => _editingModel = null)"
                       OnSaved="@OnModelEditedAsync" />
 }

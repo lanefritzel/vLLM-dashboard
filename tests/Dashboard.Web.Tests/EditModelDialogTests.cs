@@ -13,8 +13,14 @@ public class EditModelDialogTests : BunitContext
         SourceType = "huggingface", RepoId = "org/gemma", SizeBytes = 123, Quantization = "Q4_K_M", Status = "available",
     };
 
+    private static Model StrataModel() => new()
+    {
+        Id = 9, ServerId = 1, Name = "qwen", Path = "/models/qwen/dir", LoadFormat = "auto",
+        SourceType = "strata", StrataQuant = "iq3_xxs", Status = "available",
+    };
+
     private (IRenderedComponent<EditModelDialog> Cut, List<Model> Updated, List<Model> Saved, List<bool> Cancelled) Render(
-        Model model, Func<Model, Task<Model>>? update = null)
+        Model model, Func<Model, Task<Model>>? update = null, Dashboard.Core.Models.SourceType engine = Dashboard.Core.Models.SourceType.Vllm)
     {
         var updated = new List<Model>();
         Services.AddSingleton(ProxyStub.Create<IModelService>(h => h["UpdateAsync"] = args =>
@@ -29,6 +35,7 @@ public class EditModelDialogTests : BunitContext
         var cancelled = new List<bool>();
         var cut = Render<EditModelDialog>(p => p
             .Add(c => c.Model, model)
+            .Add(c => c.Engine, engine)
             .Add(c => c.OnSaved, (Model m) => saved.Add(m))
             .Add(c => c.OnCancelled, () => cancelled.Add(true)));
         return (cut, updated, saved, cancelled);
@@ -102,5 +109,33 @@ public class EditModelDialogTests : BunitContext
 
         Assert.Single(cancelled);
         Assert.Empty(updated);
+    }
+
+    [Fact]
+    public void StrataQuantField_HiddenForANonStrataEngine()
+    {
+        var (cut, _, _, _) = Render(GgufModel(), engine: Dashboard.Core.Models.SourceType.Vllm);
+
+        Assert.Empty(cut.FindAll("#em-strata-quant"));
+    }
+
+    [Fact]
+    public void StrataQuantField_ShownAndPrefilled_ForTheStrataEngine()
+    {
+        var (cut, _, _, _) = Render(StrataModel(), engine: Dashboard.Core.Models.SourceType.Strata);
+
+        Assert.Equal("iq3_xxs", cut.Find("#em-strata-quant").GetAttribute("value"));
+    }
+
+    [Fact]
+    public void Save_SendsEditedStrataQuant_WhenShown()
+    {
+        var original = StrataModel();
+        var (cut, updated, _, _) = Render(original, engine: Dashboard.Core.Models.SourceType.Strata);
+
+        cut.Find("#em-strata-quant").Input("q4_k_m");
+        cut.FindAll("button").First(b => b.TextContent.Trim() == "Save").Click();
+
+        Assert.Equal("q4_k_m", Assert.Single(updated).StrataQuant);
     }
 }
