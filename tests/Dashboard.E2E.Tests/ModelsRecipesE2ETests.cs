@@ -18,10 +18,11 @@ public class ModelsRecipesE2ETests
     /// <summary>Seeds one server + one instance (no AdminUrl -- these tests only
     /// exercise the local-path model flow, not the HF/supervisor download flow)
     /// directly through EF, bypassing the (not-yet-built) Servers page UI. Wipes
-    /// every V2 table first: the page has no server picker yet and always binds
-    /// to <c>ListAsync().OrderBy(Label).First()</c>, so with the shared Postgres
-    /// living for the whole fixture, a leftover server from an earlier test could
-    /// sort first and silently steal the page away from this test's own data.</summary>
+    /// every V2 table first: the page still defaults to
+    /// <c>ListAsync().OrderBy(Label).First()</c> when only one server exists, so
+    /// with the shared Postgres living for the whole fixture, a leftover server
+    /// from an earlier test could sort first and silently steal the page away
+    /// from this test's own data.</summary>
     private async Task<(Server server, Instance instance)> SeedServerAndInstanceAsync()
     {
         using var db = _fixture.NewDbContext();
@@ -315,6 +316,47 @@ public class ModelsRecipesE2ETests
 
         await WaitUntilAsync(async () => await page.Locator("text=r1-copy").CountAsync() == 0, TimeSpan.FromSeconds(5));
         Assert.Equal(1, await page.Locator("text=r1").CountAsync());
+    }
+
+    /// <summary>Regression for the bug where this page silently always showed
+    /// <c>ListAsync().OrderBy(Label).First()</c>'s server with no way to switch --
+    /// a second server's models/recipes were simply invisible. Now a picker
+    /// appears once there's more than one server, and switching it reloads the
+    /// catalog/recipes scoped to the newly selected server.</summary>
+    [Fact]
+    public async Task TwoServers_ShowsAPicker_AndSwitchingLoadsTheOtherServersCatalog()
+    {
+        using var db = _fixture.NewDbContext();
+        await db.DeploymentsV2.ExecuteDeleteAsync();
+        await db.RecipesV2.ExecuteDeleteAsync();
+        await db.ModelsV2.ExecuteDeleteAsync();
+        await db.InstancesV2.ExecuteDeleteAsync();
+        await db.ServersV2.ExecuteDeleteAsync();
+
+        var serverA = new Server { Label = "a-server", ModelsDir = "/models" };
+        var serverB = new Server { Label = "b-server", ModelsDir = "/other-models" };
+        db.ServersV2.AddRange(serverA, serverB);
+        await db.SaveChangesAsync();
+
+        db.InstancesV2.Add(new Instance { ServerId = serverA.Id, Label = "a-primary", ProxySlug = $"slug-{Guid.NewGuid():N}" });
+        db.InstancesV2.Add(new Instance { ServerId = serverB.Id, Label = "b-primary", ProxySlug = $"slug-{Guid.NewGuid():N}" });
+        await db.SaveChangesAsync();
+
+        db.ModelsV2.Add(new Model { ServerId = serverA.Id, Name = "a-model", Path = "/models/a-model", SourceType = "local" });
+        db.ModelsV2.Add(new Model { ServerId = serverB.Id, Name = "b-model", Path = "/other-models/b-model", SourceType = "local" });
+        await db.SaveChangesAsync();
+
+        var page = await _fixture.NewLoggedInPageAsync();
+        await page.GotoAsync(_fixture.BaseUrl + "/models-recipes", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
+
+        var catalog = page.Locator("table:has(th:has-text('Source'))");
+        await catalog.Locator("text=a-model").WaitForAsync();
+        Assert.Equal(0, await catalog.Locator("text=b-model").CountAsync());
+
+        await page.Locator("select#mr-server").SelectOptionAsync(new SelectOptionValue { Label = "b-server" });
+
+        await catalog.Locator("text=b-model").WaitForAsync();
+        Assert.Equal(0, await catalog.Locator("text=a-model").CountAsync());
     }
 
     private static async Task WaitUntilAsync(Func<Task<bool>> condition, TimeSpan timeout)

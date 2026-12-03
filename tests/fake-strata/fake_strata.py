@@ -17,7 +17,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
+import sys
 import time
+import urllib.error
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 # The four states S0 confirmed live against tes.home:8085 (plan S3.3/DoD: "queued" and
@@ -259,7 +263,34 @@ def main() -> None:
     p.add_argument("--model", default="fake-strata-model")
     p.add_argument("--initial-state", default="idle", choices=STATES,
                    help="S4: boot straight into this state -- e.g. 'unloaded' to simulate a parked model")
+    p.add_argument("--exit-after-serving", type=float, default=None,
+                   help="S4 (process-lifecycle fix): spawn the real server as a detached child in "
+                        "the SAME process group, wait for it to answer /health, then exit THIS "
+                        "process after this many more seconds -- mirrors `strata launch --no-tui`'s "
+                        "real, confirmed (2026-12-03, tes.home) behaviour: the launcher returns once "
+                        "the engine it started is up; the engine keeps serving on its own, reparented "
+                        "to whoever spawned the launcher.")
     args = p.parse_args()
+
+    if args.exit_after_serving is not None:
+        child_argv = [
+            sys.executable, __file__, "--host", args.host, "--port", str(args.port),
+            "--model", args.model, "--initial-state", args.initial_state,
+        ]
+        child = subprocess.Popen(child_argv)  # no start_new_session: stays in OUR group, same as real Strata
+        health_url = f"http://{args.host}:{args.port}/health"
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            try:
+                with urllib.request.urlopen(health_url, timeout=1) as resp:
+                    if resp.status == 200:
+                        break
+            except (urllib.error.URLError, OSError, ValueError):
+                pass
+            time.sleep(0.1)
+        time.sleep(args.exit_after_serving)
+        print(f"fake-strata: launcher exiting after serving -- detached engine pid={child.pid} keeps running", flush=True)
+        return
 
     state = FakeStrataState(args.model, initial_state=args.initial_state)
     server = ThreadingHTTPServer((args.host, args.port), make_handler(state))

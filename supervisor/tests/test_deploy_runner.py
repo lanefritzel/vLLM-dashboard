@@ -545,9 +545,14 @@ def test_version_fetch_backoff_resets_for_a_new_child(tmp_path, monkeypatch):
 FAKE_STRATA = str(Path(__file__).parent.parent.parent / "tests" / "fake-strata" / "fake_strata.py")
 
 
-def strata_argv(port: int, model: str, initial_state: str = "idle") -> list[str]:
+def strata_argv(
+    port: int, model: str, initial_state: str = "idle", exit_after_serving: float | None = None,
+) -> list[str]:
     # No --alias/--served-model-name token on purpose (S1/S4.3): Strata doesn't take one.
-    return [sys.executable, FAKE_STRATA, "--port", str(port), "--model", model, "--initial-state", initial_state]
+    argv = [sys.executable, FAKE_STRATA, "--port", str(port), "--model", model, "--initial-state", initial_state]
+    if exit_after_serving is not None:
+        argv += ["--exit-after-serving", str(exit_after_serving)]
+    return argv
 
 
 def test_strata_deploy_resolves_its_served_name_from_the_engine_not_argv(tmp_path):
@@ -633,3 +638,57 @@ def test_strata_on_demand_smoke_test_resolves_the_name_from_props(tmp_path):
         assert result.ok is True
     finally:
         pm.stop()
+
+
+def test_strata_launcher_exiting_after_ready_is_not_crashed(tmp_path):
+    """Process-lifecycle fix (S4): `strata launch --no-tui` legitimately exits once the
+    real engine it started is up and serving (confirmed live on tes.home, 2026-12-03) --
+    the engine keeps running, reparented to us, in the SAME process group. Before this
+    fix, ProcessManager.is_running() (the launcher's own Popen handle) going False was
+    read as a crash. It must not be: the deploy stays "ready", not "crashed", smoke
+    tests and Restart must still work, and Stop must still actually reach the detached
+    engine (not skip it because the launcher looked already-gone)."""
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+    port = free_port()
+
+    async def scenario():
+        ok = await runner.deploy_and_wait(
+            strata_argv(port, "qwen-fake", exit_after_serving=0.5), deployment_id="d1", health_timeout=15,
+        )
+        assert ok is True
+        assert runner.state == "ready"
+
+        # Give the launcher time to actually exit (0.5s after its health check
+        # passed) -- its own Popen handle should now be gone...
+        for _ in range(50):
+            if not pm.is_running():
+                break
+            await asyncio.sleep(0.1)
+        assert not pm.is_running(), "the launcher should have exited by now"
+
+        # ...but the deploy must NOT have been marked crashed, and the group
+        # (the detached engine it left running) must still read as alive.
+        await asyncio.sleep(1.0)  # past _watch_for_crash's poll interval
+        assert runner.state == "ready"
+        assert pm.is_group_alive()
+
+        # Smoke test and Restart must still work against the live, detached engine.
+        smoke = await runner.run_smoke_test_now()
+        assert smoke.ok is True
+        runner.restart(deployment_id="d2")
+        for _ in range(50):
+            if runner.state == "ready" and runner.current_deployment_id is None:
+                break
+            await asyncio.sleep(0.1)
+        assert runner.state == "ready"
+
+    try:
+        run(scenario())
+        states = [e.state for e in runner.events_for("d1")]
+        assert "crashed" not in states
+    finally:
+        pm.stop()
+        # Stop must have reached the detached engine too, not just a launcher
+        # that was already gone -- the group should be fully dead now.
+        assert not pm.is_group_alive()

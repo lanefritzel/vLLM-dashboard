@@ -36,6 +36,19 @@ else
 
     <UiPanel>
         <div class="row g-3 align-items-end">
+            @if (_servers.Count > 1)
+            {
+                <div class="col-md-4">
+                    <UiField Label="Server" For="mr-server">
+                        <UiSelect Id="mr-server" Value="@_selectedServerId.ToString()" ValueChanged="OnServerValueChangedAsync">
+                            @foreach (var s in _servers)
+                            {
+                                <option value="@s.Id">@s.Label</option>
+                            }
+                        </UiSelect>
+                    </UiField>
+                </div>
+            }
             @if (_instances.Count > 1)
             {
                 <div class="col-md-4">
@@ -241,6 +254,22 @@ else
         if (int.TryParse(value, out var id))
             _selectedInstanceId = id;
         await OnInstanceChangedAsync();
+    }
+
+    private async Task OnServerValueChangedAsync(string value)
+    {
+        if (!int.TryParse(value, out var id) || id == _selectedServerId)
+            return;
+        _selectedServerId = id;
+        _error = null;
+        try
+        {
+            await LoadServerScopedDataAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = "Could not load: " + ex.Message;
+        }
     }
 
     private string CurrentActiveServedName()

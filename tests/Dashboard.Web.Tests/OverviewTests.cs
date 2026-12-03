@@ -124,21 +124,14 @@ public class OverviewTests : BunitContext
         cut.WaitForAssertion(() => Assert.Contains("no host configured yet", cut.Markup));
     }
 
-    /// <summary>S3.2: deploy/stop/restart/swap are inert for an attached instance, and the
-    /// page says why rather than hiding them -- a disabled button with no visible reason
-    /// would look the same as a broken one.</summary>
+    /// <summary>S4: Strata is hosted now, the same as vLLM/llama.cpp -- there is no more
+    /// "attached, inert buttons" state to show for it.</summary>
     [Fact]
-    public void Strata_DeployStopRestartSwap_AreDisabledWithANamedReason_NotHidden()
+    public void Strata_DeployStopRestartSwap_AreNotDisabled_NoAttachedReasonShown()
     {
         var cut = RenderOverview(SourceType.Strata);
 
-        Assert.Contains("This instance is served by its own Strata.", cut.Markup);
-        foreach (var label in new[] { "Swap", "Stop", "Restart", "Deploy" })
-        {
-            var button = cut.FindAll("button").First(b => b.TextContent.Trim() == label);
-            Assert.True(button.HasAttribute("disabled"));
-            Assert.Equal("This instance is served by its own Strata.", button.GetAttribute("title"));
-        }
+        Assert.DoesNotContain("is served by its own", cut.Markup);
     }
 
     [Fact]
@@ -149,36 +142,4 @@ public class OverviewTests : BunitContext
         Assert.DoesNotContain("is served by its own", cut.Markup);
     }
 
-    private sealed class FixtureHandler : System.Net.Http.HttpMessageHandler
-    {
-        // The live_state label names/shape match the real S0 capture (tests/fixtures/strata/
-        // metrics_prometheus.txt); trimmed here since only this one gauge matters to the test.
-        private const string Body = """
-            strata:live_state{model_name="m",state="unloaded"} 0
-            strata:live_state{model_name="m",state="idle"} 1
-            strata:live_state{model_name="m",state="reading"} 0
-            strata:live_state{model_name="m",state="generating"} 0
-            """;
-
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
-            Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(Body) });
-    }
-
-    private sealed class HttpFactory(System.Net.Http.HttpMessageHandler handler) : IHttpClientFactory
-    {
-        public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
-    }
-
-    /// <summary>S3.3: the live-state pill reflects a real read from the Strata-only poll,
-    /// not a hard-coded "attached" label -- this exercises the actual polling wiring, not
-    /// just the parser in isolation (StrataLiveStateTests covers that).</summary>
-    [Fact]
-    public void Strata_WithAReachableInstance_ShowsItsRealLiveState_NotJustAttached()
-    {
-        var cut = RenderOverview(SourceType.Strata,
-            instanceOverride: MakeInstance(SourceType.Strata, host: "strata.invalid"),
-            httpClientFactory: new HttpFactory(new FixtureHandler()));
-
-        cut.WaitForAssertion(() => Assert.Contains("Idle", cut.Markup), TimeSpan.FromSeconds(5));
-    }
 }

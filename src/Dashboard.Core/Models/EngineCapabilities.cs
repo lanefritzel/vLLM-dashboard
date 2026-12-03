@@ -48,10 +48,11 @@ public static class EngineCapabilities
 
     /// <summary>S3.2: whether this engine's instance always points at a process the
     /// dashboard neither started nor controls -- so there is nothing for deploy, stop,
-    /// restart or swap to act on, and no supervisor will ever register for it. Strata is
-    /// attach-only in this app today (S0.3's Shape A decision: one fixed model per instance
-    /// for its whole lifetime); a future S4 hosted Strata, if ever built, would not be.</summary>
-    public static bool IsAttachOnly(SourceType engine) => engine == SourceType.Strata;
+    /// restart or swap to act on, and no supervisor will ever register for it. Strata was
+    /// attach-only under S0.3's Shape A decision; S4 flipped it to hosted (one fixed model
+    /// per instance still, but the dashboard itself deploys/stops/restarts/swaps it, the same
+    /// as vLLM/llama.cpp) -- no engine is attach-only today.</summary>
+    public static bool IsAttachOnly(SourceType engine) => false;
 
     /// <summary>The flag this engine's argv uses for a recipe's served model name. Callers must
     /// gate on <see cref="SetsNameAndContextViaArgv"/> first -- Strata has no such flag.</summary>

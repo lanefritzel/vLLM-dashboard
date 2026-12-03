@@ -211,7 +211,7 @@ class DeployRunner:
         (cached once read, per pid; a failed read backs off before the next probe); None while
         nothing is serving or the version can't be read."""
         info = self._process_manager.info
-        if info is not None and self._process_manager.is_running():
+        if info is not None and self._process_manager.is_group_alive():
             if self._version_pid != info.pid:  # a new child: forget the old one's result and backoff
                 self._version_pid, self._version = info.pid, None
                 self._version_next_try, self._version_delay = 0.0, VERSION_RETRY_INITIAL_SECONDS
@@ -384,7 +384,7 @@ class DeployRunner:
         start = time.monotonic()
         health_url = f"http://127.0.0.1:{port}/health"
         while time.monotonic() - start < max_wait:
-            if not self._process_manager.is_running():
+            if not self._process_manager.is_group_alive():
                 break
             if cancel_event is not None and cancel_event.is_set():
                 break
@@ -418,7 +418,7 @@ class DeployRunner:
         cancel_event = threading.Event()
         self._cancel_event = cancel_event
         try:
-            if self._process_manager.is_running():
+            if self._process_manager.is_group_alive():
                 before_gpu = await asyncio.to_thread(self._gpu_backend.query)
                 self._record(deployment_id, "stopping")
                 await asyncio.to_thread(self._process_manager.stop, graceful_timeout)
@@ -457,7 +457,7 @@ class DeployRunner:
             while elapsed < health_budget:
                 this_timeout = min(sub_timeout, health_budget - elapsed)
                 healthy, timed_out_while_alive, saw_parked = await asyncio.to_thread(
-                    _wait_for_health, port, served_model_name, this_timeout, self._process_manager.is_running,
+                    _wait_for_health, port, served_model_name, this_timeout, self._process_manager.is_group_alive,
                     cancel_event, self._engine,
                 )
                 model_parked = model_parked or saw_parked
@@ -594,7 +594,7 @@ class DeployRunner:
         (-> 409 + state at the API layer) otherwise, same "works only when
         a model is serving" rule the page states."""
         info = self._process_manager.info
-        if self._state != "ready" or info is None or not self._process_manager.is_running():
+        if self._state != "ready" or info is None or not self._process_manager.is_group_alive():
             raise NotServingError(self._state)
         served_model_name = extract_served_model_name(info.argv, self._engine)
         port = _extract_port(info.argv)
@@ -615,12 +615,12 @@ class DeployRunner:
         auto-rollback (doc 5/7: fix the recipe and deploy is one model
         load, not two)."""
         info = self._process_manager.info
-        old_still_serving = self._process_manager.is_running() and (info is None or info.argv != argv)
+        old_still_serving = self._process_manager.is_group_alive() and (info is None or info.argv != argv)
         if old_still_serving:
             self._record(deployment_id, "cancelled", {"phase": "pre_stop"})
             self._state = "ready"
             return
-        if self._process_manager.is_running():
+        if self._process_manager.is_group_alive():
             await asyncio.to_thread(self._process_manager.stop)
         self._record(deployment_id, "cancelled", {"phase": "post_stop"})
         self._state = "idle"
@@ -674,7 +674,7 @@ class DeployRunner:
             self._post_ready_watcher = None
 
         before = await asyncio.to_thread(self._gpu_backend.query)
-        was_running = self._process_manager.is_running()
+        was_running = self._process_manager.is_group_alive()
         if was_running:
             await asyncio.to_thread(self._process_manager.stop, graceful_timeout)
             current = await asyncio.to_thread(self._poll_gpu_release, before)
@@ -699,7 +699,7 @@ class DeployRunner:
         /admin/deploy's own optional id -- omitted, one is generated the
         same way start_deploy always does."""
         info = self._process_manager.info
-        if self._state != "ready" or info is None or not self._process_manager.is_running():
+        if self._state != "ready" or info is None or not self._process_manager.is_group_alive():
             raise NotServingError(self._state)
         return self.start_deploy(list(info.argv), env=self._current_env, deployment_id=deployment_id)
 
@@ -740,7 +740,7 @@ class DeployRunner:
         try:
             while True:
                 await asyncio.sleep(CRASH_WATCH_POLL_INTERVAL_SECONDS)
-                if not self._process_manager.is_running():
+                if not self._process_manager.is_group_alive():
                     report = build_report(
                         exit_code=self._process_manager.exit_code(),
                         log_tail=self._process_manager.log_tail(),

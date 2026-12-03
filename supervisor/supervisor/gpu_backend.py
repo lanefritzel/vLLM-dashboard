@@ -189,11 +189,8 @@ def read_fdinfo_vram_used_mb(process_manager: "ProcessManager", pci_slot: str) -
     process group. None (not 0) when there's no running child or nothing
     matched -- lets the caller tell "no data" from "legitimately idle"."""
     info = process_manager.info
-    if info is None or not process_manager.is_running():
-        return None
-    try:
-        pgid = os.getpgid(info.pid)
-    except ProcessLookupError:
+    pgid = process_manager.pgid
+    if info is None or pgid is None or not process_manager.is_group_alive():
         return None
     total = 0.0
     found = False

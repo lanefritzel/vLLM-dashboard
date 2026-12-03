@@ -26,6 +26,32 @@ else
 {
     <UiPanel>
         <form id="playground-form" @onsubmit="RunAsync" @onsubmit:preventDefault="true" class="row g-3">
+            @if (_servers.Count > 1)
+            {
+                <div class="col-md-4">
+                    <UiField Label="Server" For="pg-server">
+                        <UiSelect Id="pg-server" Value="@_selectedServerId.ToString()" ValueChanged="OnServerValueChangedAsync">
+                            @foreach (var s in _servers)
+                            {
+                                <option value="@s.Id">@s.Label</option>
+                            }
+                        </UiSelect>
+                    </UiField>
+                </div>
+            }
+            @if (_instances.Count > 1)
+            {
+                <div class="col-md-4">
+                    <UiField Label="Engine Instance" For="pg-instance">
+                        <UiSelect Id="pg-instance" Value="@_selectedInstanceId.ToString()" ValueChanged="OnInstanceValueChangedAsync">
+                            @foreach (var inst in _instances)
+                            {
+                                <option value="@inst.Id">@inst.Label</option>
+                            }
+                        </UiSelect>
+                    </UiField>
+                </div>
+            }
             <div class="col-md-9">
                 <UiField Label="Prompt" For="pg-prompt">
                     <UiTextarea Id="pg-prompt" Value="@_prompt" ValueChanged="@(v => _prompt = v)" />
@@ -98,6 +124,11 @@ else
 @code {
     private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web);
 
+    private List<Server> _servers = new();
+    private int _selectedServerId;
+
+    private List<Instance> _instances = new();
+    private int _selectedInstanceId;
     private Instance? _instance;
     private string? _servedModelName;
     private string _prompt = "Say hello in one short sentence.";
@@ -120,25 +151,70 @@ else
     {
         try
         {
-            var servers = (await Servers.ListAsync()).ToList();
-            if (servers.Count > 0)
+            _servers = (await Servers.ListAsync()).ToList();
+            if (_servers.Count > 0)
             {
-                var instances = await Instances.ListByServerAsync(servers[0].Id);
-                _instance = instances.FirstOrDefault();
-                if (_instance is not null)
-                {
-                    var active = await Deployments.GetActiveAsync(_instance.Id);
-                    if (active is not null && active.RecipeId is int activeRecipeId)
-                    {
-                        var recipe = await Recipes.GetAsync(activeRecipeId);
-                        _servedModelName = recipe?.ServedModelName;
-                    }
-                }
+                _selectedServerId = _servers[0].Id;
+                await LoadServerScopedDataAsync();
             }
         }
         catch
         {
             // _instance stays null -- the "no instance" branch covers it.
+        }
+    }
+
+    private async Task LoadServerScopedDataAsync()
+    {
+        _instances = (await Instances.ListByServerAsync(_selectedServerId)).ToList();
+        _selectedInstanceId = _instances.FirstOrDefault()?.Id ?? 0;
+        await LoadInstanceScopedDataAsync();
+    }
+
+    private async Task LoadInstanceScopedDataAsync()
+    {
+        _instance = _instances.FirstOrDefault(i => i.Id == _selectedInstanceId);
+        _servedModelName = null;
+        if (_instance is not null)
+        {
+            var active = await Deployments.GetActiveAsync(_instance.Id);
+            if (active is not null && active.RecipeId is int activeRecipeId)
+            {
+                var recipe = await Recipes.GetAsync(activeRecipeId);
+                _servedModelName = recipe?.ServedModelName;
+            }
+        }
+    }
+
+    private async Task OnServerValueChangedAsync(string value)
+    {
+        if (!int.TryParse(value, out var id) || id == _selectedServerId)
+            return;
+        _selectedServerId = id;
+        _error = null;
+        try
+        {
+            await LoadServerScopedDataAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = "Could not load: " + ex.Message;
+        }
+    }
+
+    private async Task OnInstanceValueChangedAsync(string value)
+    {
+        if (!int.TryParse(value, out var id) || id == _selectedInstanceId)
+            return;
+        _selectedInstanceId = id;
+        _error = null;
+        try
+        {
+            await LoadInstanceScopedDataAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = "Could not load: " + ex.Message;
         }
     }
 

@@ -7,11 +7,11 @@ using Microsoft.Playwright;
 
 namespace Dashboard.E2E.Tests;
 
-/// <summary>S3.7 (the phase's own exit test in miniature): the whole create-then-watch
-/// story for an attached Strata instance, driven through the real built dashboard in a
-/// real browser against tests/fake-strata/fake_strata.py -- a subprocess, not a Docker
-/// container, since Strata is attach-only (S0.3) and never spawned by a supervisor
-/// (S3.5). No Docker, no GPU, matching the plan's own framing of this unit.</summary>
+/// <summary>Drives the real built dashboard in a real browser against
+/// tests/fake-strata/fake_strata.py -- a subprocess, not a Docker container -- to exercise
+/// Strata-specific UI (the expert map) without needing Docker or a GPU. S4 flipped Strata
+/// from attach-only to hosted, so the instance below (no AdminUrl) is only a convenient way
+/// to point the expert-map probe at a running fake engine, not a supported deploy shape.</summary>
 [Collection("E2E")]
 public class StrataE2ETests : IAsyncDisposable
 {
@@ -95,8 +95,9 @@ public class StrataE2ETests : IAsyncDisposable
         db.ServersV2.Add(server);
         await db.SaveChangesAsync();
 
-        // Attached: Host/Port point straight at the fake process, no AdminUrl -- there is
-        // no supervisor for this instance at all (S0.3's Shape A, S3.2's whole premise).
+        // Host/Port point straight at the fake process, no AdminUrl -- enough for the
+        // expert-map probe below, which reads the engine's own HTTP endpoint directly and
+        // doesn't need a registered supervisor.
         var instance = new Instance
         {
             ServerId = server.Id, Label = "strata-primary", ProxySlug = $"slug-{Guid.NewGuid():N}",
@@ -106,36 +107,6 @@ public class StrataE2ETests : IAsyncDisposable
         await db.SaveChangesAsync();
 
         return (server, instance);
-    }
-
-    [Fact]
-    public async Task CreateThenWatchAnAttachedStrataInstance_NoDockerNoGpu()
-    {
-        var port = await StartFakeStrataAsync("qwen-fake");
-        await SeedAttachedInstanceAsync(port);
-
-        var page = await _fixture.NewLoggedInPageAsync();
-
-        // Create: the Servers page shows what kind of instance this is, honestly.
-        await page.GotoAsync(_fixture.BaseUrl + "/servers", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
-        await page.Locator("text=Strata").First.WaitForAsync();
-        await page.Locator("text=attached (no supervisor)").WaitForAsync();
-        await Assertions.Expect(page.Locator("text=needs supervisor registration")).Not.ToBeVisibleAsync();
-
-        // Watch: Overview never claims a deployment lifecycle this instance doesn't have,
-        // and shows the real, polled live state rather than a static placeholder.
-        await page.GotoAsync(_fixture.BaseUrl + "/", new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
-        await page.Locator("text=This instance is served by its own Strata.").WaitForAsync();
-
-        foreach (var label in new[] { "Swap", "Stop", "Restart", "Deploy" })
-        {
-            var button = page.Locator($"button:has-text('{label}')");
-            await Assertions.Expect(button).ToBeDisabledAsync();
-        }
-
-        // fake_strata.py starts in the "idle" state (S0's confirmed default); the live-state
-        // poller (S3.3) should surface it within its own 3s cadence plus grace window.
-        await page.Locator(".ui-status-pill:has-text('Idle')").WaitForAsync(new LocatorWaitForOptions { Timeout = 10000 });
     }
 
     /// <summary>S5's phase exit test, leg 1 (section 11 of the S5 doc): "with fake-strata

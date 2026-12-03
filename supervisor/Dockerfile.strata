@@ -18,7 +18,19 @@
 # not been run yet (unlike Dockerfile.llamacpp's and ComposeSnippet.cs's NVIDIA base, both
 # confirmed via a real pull). Pin by digest and re-run this comment's own hand test (S4 doc
 # section 13) before this image is used for anything but the hand run itself.
-ARG BASE_IMAGE=ghcr.io/niko1221/strata:0.2.20-sycl
+#
+# 0.2.17, not a newer tag (confirmed live on tes.home, 2026-12-03): every tag from 0.2.18
+# onward ships a broken engine for this card -- confirmed starting at engine 0.1.72 (tag
+# 0.2.20 through at least 0.2.24), which fails `strata --version` itself with a dynamic-
+# linker `symbol lookup error: undefined symbol: , version`, both inside this image AND
+# run bare-metal on the host via `strata components update` (which auto-rolled back on
+# its own failed test-start). Engine 0.1.63, the version actually proven working on this
+# Arc Pro B70 (the host's own long-running install), is what tag 0.2.17 bundles -- checked
+# directly, not assumed: 0.2.16->0.1.62, 0.2.17->0.1.63, 0.2.18->0.1.64, 0.2.19->0.1.65,
+# 0.2.20->0.1.66, 0.2.21->0.1.67, 0.2.22->0.1.69, 0.2.24->0.1.72. Re-check this mapping
+# (ls /opt/strata/components/engine/ inside each candidate tag) before ever moving off
+# 0.2.17 -- a newer `strata`/control version does not imply a newer, or working, engine.
+ARG BASE_IMAGE=ghcr.io/niko1221/strata:0.2.17-sycl
 FROM ${BASE_IMAGE}
 
 # UNCONFIRMED (flag for the S4.1 hand run, same honesty convention as the rest of this plan):
