@@ -13,6 +13,16 @@ BAD_ARGS_MARKERS = ("unrecognized arguments", "invalid choice", "error: argument
 OOM_EXIT_CODE = 137  # 128 + SIGKILL(9) -- the OOM killer's signature signal death
 BAD_ARGS_EXIT_CODE = 2  # argparse's own exit code for a parsing error
 
+# Strata always prints this boilerplate on startup after any non-graceful previous shutdown,
+# regardless of the real cause -- confirmed live (2026-12-04): its own "...ran out of memory)"
+# mention alone was enough to misclassify a genuinely-still-running Strata deploy's crash
+# report as out_of_memory. Stripped out before OOM-marker matching so a real OOM mention
+# elsewhere in the tail still classifies correctly.
+STRATA_DID_NOT_END_NORMALLY_DISCLAIMER = (
+    "did not end normally (the window was closed hard, the power went off, "
+    "or the computer ran out of memory)"
+)
+
 
 @dataclass
 class FailureReport:
@@ -39,7 +49,8 @@ def classify(exit_code: Optional[int], log_tail: str, timed_out_while_alive: boo
         return "health_timeout"
 
     tail_lower = log_tail.lower()
-    if exit_code == OOM_EXIT_CODE or any(marker in tail_lower for marker in OOM_MARKERS):
+    tail_for_oom_check = tail_lower.replace(STRATA_DID_NOT_END_NORMALLY_DISCLAIMER, "")
+    if exit_code == OOM_EXIT_CODE or any(marker in tail_for_oom_check for marker in OOM_MARKERS):
         return "out_of_memory"
     if exit_code == BAD_ARGS_EXIT_CODE or any(marker in tail_lower for marker in BAD_ARGS_MARKERS):
         return "bad_args"
