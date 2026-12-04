@@ -108,10 +108,35 @@
                     <input type="checkbox" checked="@(_fitMaxTokens ?? false)" @onchange="@(e => _fitMaxTokens = (bool)e.Value!)" /> Fit max tokens
                 </label>
             </div>
+
+            <div class="col-md-12"><div class="card-title mb-0">Context &amp; drafting</div></div>
             <div class="col-md-4">
-                <label class="ui-label" style="display:flex; align-items:center; gap: var(--ui-space-2);">
-                    <input type="checkbox" checked="@(_mtp ?? false)" @onchange="@(e => _mtp = (bool)e.Value!)" /> MTP
-                </label>
+                <UiField Label="Context (--context)" For="rc-strata-context"
+                         Hint="32k, 64k, 128k, 256k, or a raw token count. Blank leaves the model pack's own default.">
+                    <UiInput Id="rc-strata-context" Value="@(_context ?? "")" ValueChanged="@(v => _context = string.IsNullOrWhiteSpace(v) ? null : v)" Placeholder="pack default" />
+                </UiField>
+            </div>
+            <div class="col-md-4">
+                <UiField Label="Drafting (--drafting)" For="rc-strata-drafting"
+                         Hint="@DraftingHint">
+                    <UiSelect Id="rc-strata-drafting" Value="@(_drafting ?? "")" ValueChanged="@(v => _drafting = string.IsNullOrWhiteSpace(v) ? null : v)">
+                        <option value="">Engine default</option>
+                        <option value="auto" disabled="@(_mtp == false)">Auto (best available, falls back to MTP)</option>
+                        <option value="mtp" disabled="@(_mtp == false)">MTP only</option>
+                        <option value="dflash2">DFlash2 only</option>
+                        <option value="dfly">DFly only</option>
+                        <option value="off">No speculative drafting</option>
+                    </UiSelect>
+                </UiField>
+            </div>
+            <div class="col-md-4">
+                <UiField Label="MTP fallback (--mtp)" For="rc-strata-mtp" Hint="Only matters when Drafting is Auto or MTP only -- has no effect on DFlash2, DFly, or No speculative drafting.">
+                    <UiSelect Id="rc-strata-mtp" Value="@MtpSelectValue" ValueChanged="@OnMtpChanged">
+                        <option value="">Engine default (on)</option>
+                        <option value="on">On</option>
+                        <option value="off">Off</option>
+                    </UiSelect>
+                </UiField>
             </div>
 
             <div class="col-md-12"><div class="card-title mb-0">Lifecycle &amp; memory</div></div>
@@ -278,6 +303,30 @@
     /// engine: sections for dials the engine doesn't have are hidden, and validation uses its rules.</summary>
     [Parameter] public SourceType Engine { get; set; } = SourceType.Vllm;
 
+    /// <summary>"Auto"/"MTP only" fall back to the MTP draft layer -- disabled in the dropdown
+    /// (see the Drafting UiSelect's own "disabled" binding) when MTP is explicitly off, since
+    /// picking either while MTP is off is a contradiction (the fallback has nowhere to go).
+    /// DFlash2/DFly/off don't read Mtp at all, so the hint says so rather than overstating it.</summary>
+    private string DraftingHint =>
+        "Which drafter strategy runs. \"Auto (best available...)\" and \"MTP only\" both need MTP fallback"
+        + " (right) switched on -- disabled above whenever it's explicitly Off.";
+
+    /// <summary>The MTP tri-state select's own value: "" for unset (Strata's own default, which
+    /// is on), "on"/"off" for an explicit choice -- distinct string values so an unset recipe and
+    /// an explicitly-off one no longer render identically the way the old plain checkbox did.</summary>
+    private string MtpSelectValue => _mtp switch { true => "on", false => "off", null => "" };
+
+    /// <summary>Turning MTP off while Drafting is still "auto"/"mtp" would silently save a
+    /// contradiction (a fallback pointed at a drafter that's also turned off) -- clearing it back
+    /// to engine-default here keeps the saved recipe consistent with what the disabled options
+    /// above already communicate, instead of relying on the user to notice and fix it themselves.</summary>
+    private void OnMtpChanged(string value)
+    {
+        _mtp = value switch { "on" => true, "off" => false, _ => null };
+        if (_mtp == false && (_drafting == "auto" || _drafting == "mtp"))
+            _drafting = null;
+    }
+
     /// <summary>Only read on the SetsNameAndContextViaArgv branch (Strata renders the callout
     /// instead) -- never called for Strata, so the throwing switch arm in ContextLengthFlag is
     /// never hit from here. Gate first, then harden (plan S1.8).</summary>
@@ -328,6 +377,8 @@
     private int? _idleUnloadSeconds;
     private int? _engineSilenceSeconds;
     private int? _vramReserveMib;
+    private string? _context;
+    private string? _drafting;
     private List<(string Key, string Value)> _extraArgs = new();
     private List<(string Key, string Value)> _extraEnv = new();
 
@@ -373,6 +424,8 @@
         _idleUnloadSeconds = Model.IdleUnloadSeconds;
         _engineSilenceSeconds = Model.EngineSilenceSeconds;
         _vramReserveMib = Model.VramReserveMib;
+        _context = Model.Context;
+        _drafting = Model.Drafting;
         _extraArgs = ParseRows(Model.ExtraArgs);
         _extraEnv = ParseRows(Model.ExtraEnv);
 
@@ -433,6 +486,8 @@
         IdleUnloadSeconds = _idleUnloadSeconds,
         EngineSilenceSeconds = _engineSilenceSeconds,
         VramReserveMib = _vramReserveMib,
+        Context = _context,
+        Drafting = _drafting,
         ExtraArgs = SerializeRows(_extraArgs),
         ExtraEnv = SerializeRows(_extraEnv),
     };

@@ -228,8 +228,14 @@ public class SwapServiceTests : IAsyncDisposable
         Assert.Equal("swapped", reloadedFirst.StopReason);
     }
 
+    /// <summary>Owner call: an id-only "already active" short-circuit can't tell a genuine
+    /// no-op re-click apart from "the recipe behind this id was just edited in place and this
+    /// click means redeploy it" (confirmed live: editing a Strata recipe's dials and re-deploying
+    /// from Overview visibly did nothing -- no stop, no VRAM unload, no new history row). Always
+    /// redeploying is the simpler, always-correct rule, so the SAME (model, recipe) pair now
+    /// gets a real second deployment row every time, not a silent no-op.</summary>
     [Fact]
-    public async Task Swap_SameModelAndRecipeAlreadyActive_ReturnsAlreadyActiveWithNoNewRow()
+    public async Task Swap_SameModelAndRecipeAlreadyActive_StillRedeploysWithANewRow()
     {
         var (swap, applier, scopeFactory, adminUrl) = await NewSwapServiceAsync();
         var (server, instance, model) = await SeedAsync(scopeFactory, adminUrl);
@@ -240,9 +246,13 @@ public class SwapServiceTests : IAsyncDisposable
 
         var countBefore = await CountDeploymentsAsync(scopeFactory, instance.Id);
         var second = await swap.SwapAsync(instance.Id, model.Id, recipe.Id);
-        Assert.Equal("already_active", second.Outcome);
-        Assert.Null(second.DeploymentId);
-        Assert.Equal(countBefore, await CountDeploymentsAsync(scopeFactory, instance.Id));
+        Assert.Equal("pending", second.Outcome);
+        Assert.NotNull(second.DeploymentId);
+        Assert.NotEqual(first.DeploymentId, second.DeploymentId);
+        Assert.Equal(countBefore + 1, await CountDeploymentsAsync(scopeFactory, instance.Id));
+
+        var secondRow = await DriveToTerminalAsync(scopeFactory, applier, adminUrl, second.DeploymentId!.Value);
+        Assert.Equal("active", secondRow.Status);
     }
 
     [Fact]

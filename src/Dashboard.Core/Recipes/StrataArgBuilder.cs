@@ -13,13 +13,17 @@ namespace Dashboard.Core.Recipes;
 /// Strata's served name is ModelAlias (a config key) and its context length is a property
 /// of the pack, not a dial (StrataRecipe's own doc comment).
 ///
-/// KNOWN GAP (S4 doc Addendum, "what it costs"): --data-dir, --access, --context, --parallel,
-/// --vision and --drafting are all real flags the hand-launched tes.home script passes, but
-/// none of them are modeled as a recipe or server field yet -- adding one is a product
-/// decision (is it per-recipe, per-server, or a fixed dashboard-wide default?) this builder
-/// does not make unilaterally. Omitting them lets Strata fall back to its own defaults, which
-/// is honest; it is NOT confirmed those defaults are safe for every card. Revisit before
-/// relying on this builder for a real deploy on hardware other than what has been hand-tested.
+/// KNOWN GAP (S4 doc Addendum, "what it costs"): --data-dir, --access, --parallel and --vision
+/// are real flags the hand-launched tes.home script passes, but none of them are modeled as a
+/// recipe or server field yet -- adding one is a product decision (is it per-recipe,
+/// per-server, or a fixed dashboard-wide default?) this builder does not make unilaterally.
+/// Omitting them lets Strata fall back to its own defaults, which is honest; it is NOT
+/// confirmed those defaults are safe for every card. Revisit before relying on this builder
+/// for a real deploy on hardware other than what has been hand-tested.
+/// --context and --drafting (S4.2) ARE now recipe dials (<see cref="StrataRecipe.Context"/>,
+/// <see cref="StrataRecipe.Drafting"/>) -- unlike the gap above, confirmed absent from the
+/// real captured GET /config body, so they're emitted as plain argv flags below rather than
+/// through <see cref="StrataConfigPlan"/>.
 /// </summary>
 public static class StrataArgBuilder
 {
@@ -47,6 +51,13 @@ public static class StrataArgBuilder
         // script, and both make sense for a process the supervisor itself now owns.
         ArgBuilderCommon.AppendFlag(argv, "--no-tui", null);
         ArgBuilderCommon.AppendFlag(argv, "--restart", null);
+
+        // Null omits the flag, letting Strata fall back to the pack's own default (both
+        // dials' own doc comments on StrataRecipe) -- never a dashboard-guessed default.
+        if (!string.IsNullOrWhiteSpace(recipe.Context))
+            ArgBuilderCommon.AppendFlag(argv, "--context", recipe.Context);
+        if (!string.IsNullOrWhiteSpace(recipe.Drafting))
+            ArgBuilderCommon.AppendFlag(argv, "--drafting", recipe.Drafting);
 
         // --set is repeatable (confirmed on tes.home: --set STRATA_VERIFY_NO_HOST=1 is a
         // single key=value per occurrence) -- added directly, never through AppendFlag, whose

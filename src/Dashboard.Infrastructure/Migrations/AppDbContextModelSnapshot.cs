@@ -890,12 +890,18 @@ namespace Dashboard.Infrastructure.Migrations
                     b.Property<int>("BlockSize")
                         .HasColumnType("integer");
 
+                    b.Property<string>("Context")
+                        .HasColumnType("text");
+
                     b.Property<DateTime>("CreatedAt")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")
                         .HasDefaultValueSql("now()");
 
                     b.Property<string>("Description")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Drafting")
                         .HasColumnType("text");
 
                     b.Property<string>("Dtype")

@@ -173,6 +173,7 @@ public class RecipeEditorDialogTests : BunitContext
     [
         "rc-strata-alias", "rc-strata-temp", "rc-strata-topp", "rc-strata-topk", "rc-strata-minp",
         "rc-strata-budget", "rc-strata-thinking", "rc-strata-effort", "rc-strata-idle", "rc-strata-silence", "rc-strata-vram",
+        "rc-strata-context", "rc-strata-drafting", "rc-strata-mtp",
     ];
 
     [Fact]
@@ -184,6 +185,67 @@ public class RecipeEditorDialogTests : BunitContext
         Assert.Contains("Fit max tokens", cut.Markup);
         Assert.Contains("MTP", cut.Markup);
         Assert.Contains("Lazy load", cut.Markup);
+    }
+
+    /// <summary>S4.2: Context/Drafting replace the Extra-Args workaround the owner was using
+    /// (confirmed live: a real recipe had drafting=auto/mtp=off set via Extra Args before
+    /// these dials existed) -- round-trips through the form into the saved draft.</summary>
+    [Fact]
+    public async Task Strata_ContextAndDrafting_RoundTripThroughSave()
+    {
+        var cut = RenderEditor(SourceType.Strata);
+
+        cut.Find("#rc-strata-context").Input("128k");
+        cut.Find("#rc-strata-drafting").Change("auto");
+        await cut.InvokeAsync(() => cut.Find("form").Submit());
+
+        Assert.Equal("128k", _saved.Single().Context);
+        Assert.Equal("auto", _saved.Single().Drafting);
+    }
+
+    /// <summary>Only two of the five Drafting choices actually read the MTP fallback dial --
+    /// disabling them when it's explicitly off is the UI making that dependency impossible to
+    /// miss, rather than silently accepting a contradictory combination at save time.</summary>
+    [Fact]
+    public void Strata_MtpExplicitlyOff_DisablesTheDraftingOptionsThatDependOnIt()
+    {
+        var cut = RenderEditor(SourceType.Strata);
+        cut.Find("#rc-strata-mtp").Change("off");
+
+        var options = cut.Find("#rc-strata-drafting").Children.ToDictionary(o => o.GetAttribute("value") ?? "");
+        Assert.NotNull(options["auto"].GetAttribute("disabled"));
+        Assert.NotNull(options["mtp"].GetAttribute("disabled"));
+        Assert.Null(options["dflash2"].GetAttribute("disabled"));
+        Assert.Null(options["dfly"].GetAttribute("disabled"));
+        Assert.Null(options["off"].GetAttribute("disabled"));
+    }
+
+    [Fact]
+    public void Strata_MtpEngineDefaultOrOn_LeavesEveryDraftingOptionEnabled()
+    {
+        var cut = RenderEditor(SourceType.Strata);
+
+        var options = cut.Find("#rc-strata-drafting").Children;
+        Assert.All(options, o => Assert.Null(o.GetAttribute("disabled")));
+
+        cut.Find("#rc-strata-mtp").Change("on");
+        Assert.All(cut.Find("#rc-strata-drafting").Children, o => Assert.Null(o.GetAttribute("disabled")));
+    }
+
+    /// <summary>Switching MTP off after Drafting was already set to "auto"/"mtp" would otherwise
+    /// save a contradiction the disabled options above already warn against -- this is the
+    /// save-time half of that same guarantee.</summary>
+    [Fact]
+    public async Task Strata_TurningMtpOff_ClearsAContradictoryDraftingChoice_BackToEngineDefault()
+    {
+        var cut = RenderEditor(SourceType.Strata);
+        cut.Find("#rc-strata-drafting").Change("auto");
+
+        cut.Find("#rc-strata-mtp").Change("off");
+        await cut.InvokeAsync(() => cut.Find("form").Submit());
+
+        Assert.Null(_saved.Single().Drafting);
+        Assert.False(_saved.Single().Mtp);
     }
 
     [Fact]

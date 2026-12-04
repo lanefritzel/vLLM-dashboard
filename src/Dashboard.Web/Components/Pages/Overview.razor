@@ -619,23 +619,17 @@ else
         _redeployBusy = true;
         try
         {
-            // If the "last working" deployment IS the DB's current active row
-            // (the IdleVsActive case: the supervisor crashed/died after it, but
-            // nothing ever flipped the DB's own active flag), a plain SwapAsync
-            // would silently no-op via its own "already active" short-circuit --
-            // same (model, recipe) pair, as far as the DB can tell. ForceRedeployAsync
-            // exists specifically to bypass that for this exact mismatch. A
-            // genuinely idle instance (no active row at all) still goes through
-            // the normal SwapAsync path. If the model or recipe behind "last
-            // working" has since been deleted (ModelId/RecipeId null), SwapAsync
-            // has nothing live to pre-flight/build against -- fall back to
-            // replaying that deployment's own frozen args_snapshot instead, same
-            // as the Deployments page's "Redeploy this".
-            var result = _activeDeployment is not null && _activeDeployment.Id == _lastWorking.Id
-                ? await Swap.ForceRedeployAsync(_instance.Id)
-                : _lastWorking.ModelId is int lastWorkingModelId && _lastWorking.RecipeId is int lastWorkingRecipeId
-                    ? await Swap.SwapAsync(_instance.Id, lastWorkingModelId, lastWorkingRecipeId, acknowledgeServedNameChange: true)
-                    : await Swap.RedeployAsync(_lastWorking.Id);
+            // SwapAsync always rebuilds argv and redeploys now (no more "already active"
+            // short-circuit), so the IdleVsActive case -- the supervisor crashed/died after
+            // this deployment, but nothing ever flipped the DB's own active flag -- no longer
+            // needs ForceRedeployAsync's special bypass; a plain SwapAsync handles it the same
+            // as any other re-deploy. If the model or recipe behind "last working" has since
+            // been deleted (ModelId/RecipeId null), SwapAsync has nothing live to pre-flight/
+            // build against -- fall back to replaying that deployment's own frozen
+            // args_snapshot instead, same as the Deployments page's "Redeploy this".
+            var result = _lastWorking.ModelId is int lastWorkingModelId && _lastWorking.RecipeId is int lastWorkingRecipeId
+                ? await Swap.SwapAsync(_instance.Id, lastWorkingModelId, lastWorkingRecipeId, acknowledgeServedNameChange: true)
+                : await Swap.RedeployAsync(_lastWorking.Id);
             _resumeDeploymentId = result.DeploymentId;
             _swapOpen = true;
         }

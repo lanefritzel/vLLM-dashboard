@@ -108,6 +108,8 @@ public sealed record StrataRecipe : Recipe
     public int? IdleUnloadSeconds { get; init; }
     public int? EngineSilenceSeconds { get; init; }
     public int? VramReserveMib { get; init; }
+    public string? Context { get; init; }
+    public string? Drafting { get; init; }
 }
 
 public sealed record RecipeExtraArg(string Key, string? Value);

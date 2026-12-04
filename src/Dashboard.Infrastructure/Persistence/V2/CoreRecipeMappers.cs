@@ -64,6 +64,8 @@ internal static class CoreRecipeMappers
             IdleUnloadSeconds = recipe.IdleUnloadSeconds,
             EngineSilenceSeconds = recipe.EngineSilenceSeconds,
             VramReserveMib = recipe.VramReserveMib,
+            Context = recipe.Context,
+            Drafting = recipe.Drafting,
             ExtraArgs = ParseExtraArgs(recipe.ExtraArgs),
             ExtraEnv = ParseExtraEnv(recipe.ExtraEnv),
         },

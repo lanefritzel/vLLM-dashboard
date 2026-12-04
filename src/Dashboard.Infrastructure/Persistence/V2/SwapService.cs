@@ -70,10 +70,14 @@ public sealed class SwapService : ISwapService
 
         var active = await _deployments.GetActiveAsync(instanceId, ct);
 
-        // "Same model + same recipe already active" -> not a swap, no row created.
-        if (active is not null && active.ModelId == modelId && active.RecipeId == recipeId)
-            return new SwapResult { Outcome = "already_active" };
-
+        // No "already active, no-op" short-circuit here (removed, owner call): editing a
+        // recipe's own fields changes nothing about its (model, recipe) ids, so an id-only
+        // comparison can't tell "really nothing changed" apart from "the recipe was just
+        // edited in place" -- it silently no-op'd the latter, which is exactly what a
+        // deliberate re-deploy click is for. Always rebuilding argv and redeploying is the
+        // simpler, always-correct rule: a few seconds of avoidable downtime on a genuine
+        // no-op click costs less than a redeploy that silently does nothing.
+        //
         // Served-name gate: a raw API call can't bypass the UI's click-through.
         // active.RecipeId can be null if that recipe has since been deleted --
         // nothing to compare against then, so the gate is skipped, not blocked.

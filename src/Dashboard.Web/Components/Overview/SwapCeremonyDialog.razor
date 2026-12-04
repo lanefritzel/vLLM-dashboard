@@ -11,7 +11,6 @@
 @inject ISupervisorClient SupervisorClient
 @inject IJSRuntime JS
 @inject Dashboard.Web.Components.Shared.IDialogService Dialogs
-@inject IBootReconciler Reconciler
 
 <div class="modal-overlay" @onclick="@OnOverlayClick">
     <div class="modal-dialog-custom" style="max-width: 720px;" @onclick:stopPropagation="true">
@@ -550,24 +549,6 @@
         try
         {
             var result = await Swap.SwapAsync(Instance.Id, _pickedModelId, _pickedRecipeId, _ackServedNameChange);
-            if (result.Outcome == "already_active")
-            {
-                // SwapAsync's "already active" short-circuit trusts the DB's
-                // own active-deployment row at face value -- correct when
-                // the picked (model, recipe) really is already serving, but
-                // wrong (and previously silent -- the dialog just closed
-                // with no feedback at all, P16a finding) when that row is
-                // stale: the supervisor crashed/died after an earlier
-                // failed swap attempt and nothing ever flipped the DB back.
-                // Cross-check live status before accepting the no-op.
-                var reconcile = await Reconciler.ReconcileInstanceAsync(Instance.Id);
-                if (reconcile.Status != ReconcileStatus.IdleVsActive)
-                {
-                    await Close();
-                    return;
-                }
-                result = await Swap.ForceRedeployAsync(Instance.Id);
-            }
             _deploymentId = result.DeploymentId!.Value;
             _deployStartedAt = DateTime.UtcNow;
             _maxSeenStepIndex = -1;

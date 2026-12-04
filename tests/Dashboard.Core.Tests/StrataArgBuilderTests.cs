@@ -190,6 +190,31 @@ public class StrataArgBuilderTests
         Assert.Equal("b", result.Env["STRATA_ALLOWED_HOSTS"]);
     }
 
+    /// <summary>S4.2: Context/Drafting are plain argv flags, not --set config pairs (confirmed
+    /// absent from the real captured GET /config body, same confirmation every StrataConfigPlan
+    /// key has) -- so they must show up as ordinary flags, never inside a Sets() entry.</summary>
+    [Fact]
+    public void Build_ContextAndDrafting_EmitAsPlainArgvFlags_NotSetPairs()
+    {
+        var recipe = PlainRecipe() with { Context = "128k", Drafting = "auto" };
+        var result = StrataArgBuilder.Build(PlainModel(), recipe, PlainInstance(), PlainServer());
+
+        var flags = ToFlagDictionary(result.Argv);
+        Assert.Equal("128k", flags["--context"]);
+        Assert.Equal("auto", flags["--drafting"]);
+        Assert.Empty(Sets(result.Argv));
+    }
+
+    [Fact]
+    public void Build_ContextAndDraftingUnset_OmitBothFlags()
+    {
+        var result = StrataArgBuilder.Build(PlainModel(), PlainRecipe(), PlainInstance(), PlainServer());
+
+        var flags = ToFlagDictionary(result.Argv);
+        Assert.False(flags.ContainsKey("--context"));
+        Assert.False(flags.ContainsKey("--drafting"));
+    }
+
     [Fact]
     public void Build_SameInputsAlwaysProduceIdenticalArgvOrder()
     {

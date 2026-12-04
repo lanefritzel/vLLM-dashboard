@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import json
+import subprocess
 import threading
 import time
 import urllib.error
@@ -403,6 +404,64 @@ class DeployRunner:
             await asyncio.sleep(STARTUP_WATCH_INTERVAL_SECONDS)
         return time.monotonic() - start
 
+    def _strata_is_serving(self) -> bool:
+        """Whether Strata's own daemon (not the CLI client ProcessManager tracks) is actually
+        serving anything right now -- confirmed live (2026-12-03): `strata launch --status --no-tui`
+        prints "Nothing from `strata launch` is running." (exit 0) when idle, same message/exit
+        code `--stop` gives in that state. Used so a genuinely-first deploy (nothing has ever run)
+        doesn't get a fake "stopping"/"releasing_gpu" pair -- only a real redeploy, where the prior
+        daemon is still up, should show those events and call _stop_strata_daemon below.
+
+        Fails closed to "not serving" on any error (command missing, times out, etc): that's also
+        what every test environment sees, since the real `strata` binary only exists inside the
+        Strata container, never in CI/dev -- is_group_alive() still catches the launcher-client-
+        still-alive case on its own for those tests."""
+        try:
+            result = subprocess.run(
+                ["strata", "launch", "--status", "--no-tui"],
+                capture_output=True, text=True, timeout=10,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return "Nothing from `strata launch` is running." not in result.stdout
+
+    def _engine_is_alive(self) -> bool:
+        """The general "is the deployed engine still actually serving" check, everywhere that
+        question matters beyond _run_deploy's own stop-gate (Stop, Restart, Smoke test, the
+        crash watcher, mid-deploy Cancel) -- is_group_alive() alone is right for every engine
+        except Strata once its launcher has legitimately exited and handed off (confirmed live
+        2026-12-03: the real engine then runs fully detached, outside the launcher's own process
+        group), where it reports False even while the engine is still up and serving. Falls back
+        to _strata_is_serving() only in that gap, so the common case (is_group_alive() True)
+        never pays for an extra subprocess call."""
+        if self._process_manager.is_group_alive():
+            return True
+        return self._engine == STRATA and self._strata_is_serving()
+
+    def _stop_strata_daemon(self) -> None:
+        """Strata daemonizes its real engine into its own process group, fully detached from the
+        CLI client this supervisor spawns and tracks -- confirmed live (2026-12-03): the engine's
+        `strata_control.runtime` / `serve.server` / the engine binary itself each sit in their OWN
+        process group, reparented to PID 1, nothing in common with the client ProcessManager
+        tracks. ProcessManager.stop()'s os.killpg() on the client's own group can never reach any
+        of them -- confirmed live too: redeploying the exact same recipe produced "Already serving
+        these choices; nothing was restarted" every time, with VRAM never moving, because the real
+        engine was simply never asked to stop.
+
+        `strata launch --stop` is Strata's own teardown command for exactly this (confirmed live
+        against a real instance): it tore down the whole daemon tree when one was running, and
+        exits 0 with "Nothing from `strata launch` is running." when nothing was -- safe to call
+        unconditionally, including before a Strata instance's very first deploy. Swallows a failure
+        rather than raising: this is a best-effort teardown ahead of spawn() below, not something
+        that should block a deploy outright if the command itself is ever unavailable."""
+        try:
+            subprocess.run(
+                ["strata", "launch", "--stop", "--no-tui"],
+                capture_output=True, text=True, timeout=30,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
+
     async def _run_deploy(
         self,
         argv: list[str],
@@ -418,10 +477,19 @@ class DeployRunner:
         cancel_event = threading.Event()
         self._cancel_event = cancel_event
         try:
-            if self._process_manager.is_group_alive():
+            # Strata's real engine can still be serving even once its launcher client has
+            # exited on its own (see _stop_strata_daemon's own comment for why
+            # ProcessManager.stop()'s os.killpg() can't reach it) -- _strata_is_serving() is the
+            # honest check for that case, so a genuinely-first deploy (nothing has ever run)
+            # still skips "stopping"/"releasing_gpu" the same as every other engine does.
+            strata_is_serving = self._engine == STRATA and await asyncio.to_thread(self._strata_is_serving)
+            if self._process_manager.is_group_alive() or strata_is_serving:
                 before_gpu = await asyncio.to_thread(self._gpu_backend.query)
                 self._record(deployment_id, "stopping")
-                await asyncio.to_thread(self._process_manager.stop, graceful_timeout)
+                if self._engine == STRATA:
+                    await asyncio.to_thread(self._stop_strata_daemon)
+                if self._process_manager.is_group_alive():
+                    await asyncio.to_thread(self._process_manager.stop, graceful_timeout)
                 self._record(deployment_id, "releasing_gpu")
                 vram_still_in_use = await asyncio.to_thread(self._wait_for_gpu_release, before_gpu)
 
@@ -594,7 +662,7 @@ class DeployRunner:
         (-> 409 + state at the API layer) otherwise, same "works only when
         a model is serving" rule the page states."""
         info = self._process_manager.info
-        if self._state != "ready" or info is None or not self._process_manager.is_group_alive():
+        if self._state != "ready" or info is None or not self._engine_is_alive():
             raise NotServingError(self._state)
         served_model_name = extract_served_model_name(info.argv, self._engine)
         port = _extract_port(info.argv)
@@ -615,11 +683,13 @@ class DeployRunner:
         auto-rollback (doc 5/7: fix the recipe and deploy is one model
         load, not two)."""
         info = self._process_manager.info
-        old_still_serving = self._process_manager.is_group_alive() and (info is None or info.argv != argv)
+        old_still_serving = await asyncio.to_thread(self._engine_is_alive) and (info is None or info.argv != argv)
         if old_still_serving:
             self._record(deployment_id, "cancelled", {"phase": "pre_stop"})
             self._state = "ready"
             return
+        if self._engine == STRATA:
+            await asyncio.to_thread(self._stop_strata_daemon)
         if self._process_manager.is_group_alive():
             await asyncio.to_thread(self._process_manager.stop)
         self._record(deployment_id, "cancelled", {"phase": "post_stop"})
@@ -674,9 +744,12 @@ class DeployRunner:
             self._post_ready_watcher = None
 
         before = await asyncio.to_thread(self._gpu_backend.query)
-        was_running = self._process_manager.is_group_alive()
+        was_running = await asyncio.to_thread(self._engine_is_alive)
         if was_running:
-            await asyncio.to_thread(self._process_manager.stop, graceful_timeout)
+            if self._engine == STRATA:
+                await asyncio.to_thread(self._stop_strata_daemon)
+            if self._process_manager.is_group_alive():
+                await asyncio.to_thread(self._process_manager.stop, graceful_timeout)
             current = await asyncio.to_thread(self._poll_gpu_release, before)
         else:
             current = before
@@ -699,7 +772,7 @@ class DeployRunner:
         /admin/deploy's own optional id -- omitted, one is generated the
         same way start_deploy always does."""
         info = self._process_manager.info
-        if self._state != "ready" or info is None or not self._process_manager.is_group_alive():
+        if self._state != "ready" or info is None or not self._engine_is_alive():
             raise NotServingError(self._state)
         return self.start_deploy(list(info.argv), env=self._current_env, deployment_id=deployment_id)
 
@@ -740,7 +813,7 @@ class DeployRunner:
         try:
             while True:
                 await asyncio.sleep(CRASH_WATCH_POLL_INTERVAL_SECONDS)
-                if not self._process_manager.is_group_alive():
+                if not await asyncio.to_thread(self._engine_is_alive):
                     report = build_report(
                         exit_code=self._process_manager.exit_code(),
                         log_tail=self._process_manager.log_tail(),

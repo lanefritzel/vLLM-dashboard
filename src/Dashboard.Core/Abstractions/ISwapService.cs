@@ -8,10 +8,11 @@ namespace Dashboard.Core.Abstractions;
 /// model directly, and no code path touches the Docker API.</summary>
 public interface ISwapService
 {
-    /// <summary>Deploys the given (model, recipe) to the instance. Returns
-    /// "already_active" (no new row) if that exact (model, recipe) pair is
-    /// already the active deployment. Throws
-    /// <see cref="ServedNameChangeRequiresAcknowledgementException"/> if this
+    /// <summary>Deploys the given (model, recipe) to the instance -- always rebuilds argv
+    /// from their current fields and redeploys, even if that exact (model, recipe) pair is
+    /// already the active deployment (owner call: an id match can't tell "nothing changed"
+    /// apart from "the recipe was just edited in place and this click means redeploy it").
+    /// Throws <see cref="ServedNameChangeRequiresAcknowledgementException"/> if this
     /// would change the active deployment's served_model_name and
     /// <paramref name="acknowledgeServedNameChange"/> isn't set.</summary>
     Task<SwapResult> SwapAsync(
@@ -37,15 +38,14 @@ public interface ISwapService
     /// tracked pipeline as a swap.</summary>
     Task<SwapResult> RestartAsync(int instanceId, CancellationToken ct = default);
 
-    /// <summary>P12's "Fix" reconcile action: forces a redeploy of the
-    /// instance's current DB-recorded active deployment's own args_snapshot,
-    /// bypassing <see cref="SwapAsync"/>'s "already active" short-circuit --
-    /// which, by definition, would wrongly no-op here, since the whole point
-    /// of "Fix" is that the DB's own bookkeeping disagrees with what the
-    /// supervisor is actually running even though the DB thinks this exact
-    /// (model, recipe) is already active. Also skips the served-name
-    /// acknowledgement gate -- this is an admin correction, not a live
-    /// user-initiated model change.</summary>
+    /// <summary>P12's "Fix" reconcile action: forces a redeploy of the instance's current
+    /// DB-recorded active deployment's own FROZEN args_snapshot -- unlike <see cref="SwapAsync"/>,
+    /// which always rebuilds argv fresh from the live model/recipe rows, this replays exactly
+    /// what the DB already believes is running, which is the right thing when the DB's own
+    /// bookkeeping disagrees with what the supervisor is actually doing (the model/recipe rows
+    /// behind it may since have changed or been deleted, and this needs to work regardless).
+    /// Also skips the served-name acknowledgement gate -- this is an admin correction, not a
+    /// live user-initiated model change.</summary>
     Task<SwapResult> ForceRedeployAsync(int instanceId, CancellationToken ct = default);
 
     /// <summary>P14's Deployments page "[Redeploy this]": replays an arbitrary

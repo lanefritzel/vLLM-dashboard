@@ -11,6 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from supervisor.deploy_runner import DeployInProgressError, DeployRunner, NotServingError
+from supervisor.gpu_backend import GENERIC_INFO
 from supervisor.log_store import DeploymentArchive
 from supervisor.process_manager import ProcessManager
 from supervisor.state import StateStore
@@ -692,3 +693,107 @@ def test_strata_launcher_exiting_after_ready_is_not_crashed(tmp_path):
         # Stop must have reached the detached engine too, not just a launcher
         # that was already gone -- the group should be fully dead now.
         assert not pm.is_group_alive()
+
+
+def test_strata_is_serving_false_when_status_reports_nothing_running(tmp_path, monkeypatch):
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+
+    class FakeResult:
+        stdout = "Nothing from `strata launch` is running.\n"
+
+    monkeypatch.setattr("supervisor.deploy_runner.subprocess.run", lambda *a, **k: FakeResult())
+    assert runner._strata_is_serving() is False
+
+
+def test_strata_is_serving_true_when_status_reports_something_running(tmp_path, monkeypatch):
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+
+    class FakeResult:
+        stdout = "iq3_xxs-128k on :8085\n"
+
+    monkeypatch.setattr("supervisor.deploy_runner.subprocess.run", lambda *a, **k: FakeResult())
+    assert runner._strata_is_serving() is True
+
+
+def test_strata_is_serving_fails_closed_when_strata_cli_is_unavailable(tmp_path, monkeypatch):
+    # The real `strata` binary only exists inside the Strata container, never in a plain
+    # test/dev environment -- FileNotFoundError here must read as "not serving", not "serving".
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+
+    def raise_not_found(*a, **k):
+        raise FileNotFoundError("strata")
+
+    monkeypatch.setattr("supervisor.deploy_runner.subprocess.run", raise_not_found)
+    assert runner._strata_is_serving() is False
+
+
+def test_stop_strata_daemon_invokes_strata_launch_stop(tmp_path, monkeypatch):
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+
+    calls = []
+    monkeypatch.setattr(
+        "supervisor.deploy_runner.subprocess.run",
+        lambda argv, **k: calls.append(argv),
+    )
+    runner._stop_strata_daemon()
+    assert calls == [["strata", "launch", "--stop", "--no-tui"]]
+
+
+def test_stop_strata_daemon_swallows_a_missing_strata_cli(tmp_path, monkeypatch):
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+
+    def raise_not_found(*a, **k):
+        raise FileNotFoundError("strata")
+
+    monkeypatch.setattr("supervisor.deploy_runner.subprocess.run", raise_not_found)
+    runner._stop_strata_daemon()  # must not raise
+
+
+def test_strata_crash_watch_does_not_flag_a_detached_still_serving_daemon_as_crashed(tmp_path, monkeypatch):
+    """The real reported bug (2026-12-04): once the Strata launcher legitimately exits (handing
+    off to its fully-detached daemon), is_group_alive() alone reads False even though the engine
+    is still serving -- the crash watcher must fall back to _strata_is_serving() before calling
+    this a crash, or a genuinely-healthy deploy gets shown as "Stopped"/"Last run failed"."""
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+    monkeypatch.setattr(pm, "is_group_alive", lambda: False)
+    monkeypatch.setattr(runner, "_strata_is_serving", lambda: True)
+    assert runner._engine_is_alive() is True
+
+
+def test_strata_stop_reaches_a_detached_daemon_even_once_the_launcher_has_exited(tmp_path, monkeypatch):
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+    monkeypatch.setattr(pm, "is_group_alive", lambda: False)
+    monkeypatch.setattr(runner, "_strata_is_serving", lambda: True)
+    monkeypatch.setattr(runner._gpu_backend, "query", lambda: GENERIC_INFO)
+    stop_calls = []
+    monkeypatch.setattr(runner, "_stop_strata_daemon", lambda: stop_calls.append(True))
+    result = run(runner.stop())
+    assert stop_calls == [True]
+    assert result["state"] == "idle"
+
+
+def test_strata_redeploy_with_a_still_serving_daemon_stops_it_and_shows_the_real_events(tmp_path, monkeypatch):
+    """The core of the live fix (2026-12-03): once a Strata daemon is actually still up
+    (confirmed by _strata_is_serving), a redeploy must show real "stopping"/"releasing_gpu"
+    events and must call _stop_strata_daemon -- the whole reason a VRAM unload/reload never
+    appeared in the UI was that neither ever happened for Strata before this fix."""
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+    monkeypatch.setattr(runner, "_strata_is_serving", lambda: True)
+    stop_calls = []
+    monkeypatch.setattr(runner, "_stop_strata_daemon", lambda: stop_calls.append(True))
+    try:
+        ok = run(runner.deploy_and_wait(strata_argv(free_port(), "m"), deployment_id="d1", health_timeout=15))
+        assert ok is True
+        states = [e.state for e in runner.events_for("d1")]
+        assert states == ["stopping", "releasing_gpu", "starting", "waiting_health", "ready", "smoke"]
+        assert stop_calls == [True]
+    finally:
+        pm.stop()
