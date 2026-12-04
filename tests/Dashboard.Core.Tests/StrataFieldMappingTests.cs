@@ -65,6 +65,56 @@ public class StrataFieldMappingTests
     public void PreemptionsTotal_MapsFromNumPreemptionsTotal_AnExplainedZero() =>
         // Mapped here (S2.3); what the zero means and whether it is ever surfaced is S2.5.
         Assert.Equal(0.0, Model().PreemptionsTotal);
+
+    // S2.7 revisited: strata:live_tok_s/live_state are a true live rate/state, distinct
+    // from the counter-based fields above -- see PrometheusParser.TryApply's note.
+
+    [Fact]
+    public void LiveTokensPerSec_MapsFromStrataLiveTokS() => Assert.Equal(0.0, Model().LiveTokensPerSec);
+
+    [Fact]
+    public void LiveState_MapsFromStrataLiveState_WhicheverLabelReads1() => Assert.Equal("idle", Model().LiveState);
+}
+
+/// <summary>strata:live_state emits one line per possible state with exactly one reading 1
+/// (see the golden fixture's "idle" capture, pinned above) -- this is the categorical case
+/// StrataFieldMappingTests' fixture doesn't exercise: a request actually in flight.</summary>
+public class StrataLiveStateMappingTests
+{
+    private static string Line(string state, string oneState) =>
+        "strata:live_state{model_name=\"m\",state=\"" + state + "\"} " + (state == oneState ? "1" : "0");
+
+    private static string Body(string oneState) => string.Join('\n', new[]
+    {
+        "# HELP strata:live_state 1 for what the engine is doing (live.state).",
+        "# TYPE strata:live_state gauge",
+        Line("unloaded", oneState),
+        Line("idle", oneState),
+        Line("reading", oneState),
+        Line("generating", oneState),
+        "strata:live_tok_s{model_name=\"m\"} 0",
+    });
+
+    [Theory]
+    [InlineData("unloaded")]
+    [InlineData("idle")]
+    [InlineData("reading")]
+    [InlineData("generating")]
+    public void PicksWhicheverStateLabelReads1(string oneState)
+    {
+        var model = PrometheusParser.Parse(Body(oneState)).PickPrimary();
+        Assert.NotNull(model);
+        Assert.Equal(oneState, model!.LiveState);
+    }
+
+    [Fact]
+    public void Absent_WhenTheEngineDoesNotEmitTheGaugeAtAll()
+    {
+        var model = PrometheusParser.Parse(
+            "vllm:num_requests_running{model_name=\"m\"} 0\n").PickPrimary();
+        Assert.NotNull(model);
+        Assert.Null(model!.LiveState);
+    }
 }
 
 /// <summary>S2.5: Strata emits vllm:num_preemptions_total -- the sample is not absent -- and

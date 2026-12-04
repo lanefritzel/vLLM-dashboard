@@ -20,7 +20,9 @@ public class OverviewTests : BunitContext
     private static Instance MakeInstance(SourceType engine, string? host = null) =>
         new() { Id = 1, ServerId = 1, Label = "i", ProxySlug = "i", Engine = engine.ToStorage(), Host = host, Port = 8085 };
 
-    private IRenderedComponent<Overview> RenderOverview(SourceType engine, Instance? instanceOverride = null, IHttpClientFactory? httpClientFactory = null)
+    private IRenderedComponent<Overview> RenderOverview(
+        SourceType engine, Instance? instanceOverride = null, IHttpClientFactory? httpClientFactory = null,
+        IDeploymentService? deploymentService = null)
     {
         Services.AddSingleton(ProxyStub.Create<IServerService>(h =>
             h["ListAsync"] = _ => Task.FromResult<IReadOnlyList<Server>>([new Server { Id = 1, Label = "s" }])));
@@ -30,7 +32,7 @@ public class OverviewTests : BunitContext
             h["ListByServerAsync"] = _ => Task.FromResult<IReadOnlyList<Model>>([])));
         Services.AddSingleton(ProxyStub.Create<IRecipeService>(h =>
             h["ListByServerAsync"] = _ => Task.FromResult<IReadOnlyList<Recipe>>([])));
-        Services.AddSingleton(ProxyStub.Create<IDeploymentService>(h =>
+        Services.AddSingleton(deploymentService ?? ProxyStub.Create<IDeploymentService>(h =>
             h["ListByInstanceAsync"] = _ => Task.FromResult<IReadOnlyList<Deployment>>([])));
         Services.AddSingleton(ProxyStub.Create<ISwapService>());
         Services.AddSingleton(ProxyStub.Create<ISupervisorClient>());
@@ -142,4 +144,48 @@ public class OverviewTests : BunitContext
         Assert.DoesNotContain("is served by its own", cut.Markup);
     }
 
+    private static Deployment ActiveDeployment() => new()
+    {
+        Id = 1, InstanceId = 1, Status = "active", ModelName = "m", RecipeName = "r", StartedAt = DateTime.UtcNow,
+    };
+
+    /// <summary>Only an engine that reports LiveState (today: Strata) shows this chip -- it's
+    /// additive to the existing "N running" chip, not a replacement, and only ever appears
+    /// once a deployment is actually active (see RenderOverview's otherwise-null Deployments
+    /// stub in every other test above).</summary>
+    [Fact]
+    public async Task Strata_SampleWithLiveState_ShowsALiveStateChip()
+    {
+        var deploymentService = ProxyStub.Create<IDeploymentService>(h =>
+        {
+            h["GetActiveAsync"] = _ => Task.FromResult<Deployment?>(ActiveDeployment());
+            h["ListByInstanceAsync"] = _ => Task.FromResult<IReadOnlyList<Deployment>>([]);
+        });
+        var cut = RenderOverview(SourceType.Strata, deploymentService: deploymentService);
+
+        await cut.InvokeAsync(() => cut.Instance.OnSample(JsonSerializer.Serialize(new MetricsSample
+        {
+            Ts = DateTime.UtcNow,
+            SourceId = InstanceMetricsPollingService.SourceIdFor(1),
+            LiveState = "generating",
+        })));
+
+        Assert.Contains("Generating", cut.Markup);
+    }
+
+    [Fact]
+    public async Task Vllm_SampleWithNoLiveState_ShowsNoLiveStateChip()
+    {
+        var deploymentService = ProxyStub.Create<IDeploymentService>(h =>
+        {
+            h["GetActiveAsync"] = _ => Task.FromResult<Deployment?>(ActiveDeployment());
+            h["ListByInstanceAsync"] = _ => Task.FromResult<IReadOnlyList<Deployment>>([]);
+        });
+        var cut = RenderOverview(SourceType.Vllm, deploymentService: deploymentService);
+
+        await cut.InvokeAsync(() => cut.Instance.OnSample(SampleJson(SourceType.Vllm)));
+
+        Assert.DoesNotContain("Generating", cut.Markup);
+        Assert.DoesNotContain("Idle", cut.Markup);
+    }
 }

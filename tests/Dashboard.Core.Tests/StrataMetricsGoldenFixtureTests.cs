@@ -33,6 +33,9 @@ public class StrataMetricsGoldenFixtureTests
         Assert.Equal(7177, model.ItlCount);
         Assert.Equal(136.004688, model.E2eSum);
         Assert.Equal(18, model.E2eCount);
+        // This capture was taken idle -- see StrataFieldMappingTests for the non-zero/non-idle cases.
+        Assert.Equal(0.0, model.LiveTokensPerSec);
+        Assert.Equal("idle", model.LiveState);
     }
 
     [Fact]
@@ -48,17 +51,20 @@ public class StrataMetricsGoldenFixtureTests
     [Fact]
     public void StrataCapture_UnknownNamesAreIgnoredNotGuessed()
     {
-        // The capture carries vllm:spec_decode_* and every strata:* name alongside the mapped
-        // vllm:* names. None of those names are in PrometheusParser.TryApply, so they are
-        // dropped entirely -- never approximated into a field the snapshot does have.
+        // The capture carries vllm:spec_decode_* and most strata:* names (gpu_util, cpu, etc.)
+        // alongside the mapped vllm:* names and the one mapped strata:* name. None of the
+        // former are in PrometheusParser.TryApply, so they are dropped entirely -- never
+        // approximated into a field the snapshot does have.
         var model = PrometheusParser.Parse(StrataFixtures.Read("metrics_prometheus.txt")).PickPrimary();
         Assert.NotNull(model);
-        // PopulatedCount only counts names TryApply recognised: 13 mapped vllm:* lines in this
-        // capture (Running, Waiting, KvPct, PromptTokensTotal, GenTokensTotal, ReqCountTotal via
-        // request_success_total, PrefixQueriesTotal, PrefixHitsTotal, PreemptionsTotal, TtftSum,
-        // TtftCount, ItlSum, ItlCount, E2eSum, E2eCount) -- never inflated by the unmapped
-        // spec_decode_* or strata:* lines, which outnumber them in the raw body.
-        Assert.Equal(15, model!.PopulatedCount);
+        // PopulatedCount only counts names TryApply recognised: the 15 mapped vllm:* lines in
+        // this capture (Running, Waiting, KvPct, PromptTokensTotal, GenTokensTotal, ReqCountTotal
+        // via request_success_total, PrefixQueriesTotal, PrefixHitsTotal, PreemptionsTotal,
+        // TtftSum, TtftCount, ItlSum, ItlCount, E2eSum, E2eCount) plus strata:live_tok_s (S2.7
+        // revisited) -- never inflated by the unmapped spec_decode_* or other strata:* lines,
+        // which outnumber them in the raw body. live_state isn't counted here: it's assigned
+        // straight onto the primary model after this loop, not through TryApply.
+        Assert.Equal(16, model!.PopulatedCount);
     }
 
     [Fact]

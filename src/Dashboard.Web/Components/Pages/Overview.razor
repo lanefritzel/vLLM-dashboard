@@ -29,6 +29,38 @@
 
 <h1 class="page-title">Overview</h1>
 
+@if (_servers.Count > 1 || _instances.Count > 1)
+{
+    <div class="ui-toolbar" style="margin-bottom: var(--ui-space-3);">
+        @if (_servers.Count > 1)
+        {
+            <div style="min-width: 220px;">
+                <UiField Label="Server" For="ov-server">
+                    <UiSelect Id="ov-server" Value="@_selectedServerId.ToString()" ValueChanged="OnServerValueChangedAsync">
+                        @foreach (var s in _servers)
+                        {
+                            <option value="@s.Id">@s.Label</option>
+                        }
+                    </UiSelect>
+                </UiField>
+            </div>
+        }
+        @if (_instances.Count > 1)
+        {
+            <div style="min-width: 220px;">
+                <UiField Label="Engine Instance" For="ov-instance">
+                    <UiSelect Id="ov-instance" Value="@_selectedInstanceId.ToString()" ValueChanged="OnInstanceValueChangedAsync">
+                        @foreach (var inst in _instances)
+                        {
+                            <option value="@inst.Id">@inst.Label</option>
+                        }
+                    </UiSelect>
+                </UiField>
+            </div>
+        }
+    </div>
+}
+
 @if (_onboarding is { ShouldShow: true })
 {
     <div class="card mb-3" style="border-left: 3px solid var(--ui-info);">
@@ -107,6 +139,10 @@ else
             <Chip Static="true">Uptime @UptimeText()</Chip>
             <Chip Static="true">VRAM @VramText()</Chip>
             <Chip Static="true">@(_latestSample is null ? "—" : _latestSample.Running.ToString()) running</Chip>
+            @if (_latestSample?.LiveState is { } liveState)
+            {
+                <Chip Static="true">@LiveStateLabel(liveState)</Chip>
+            }
         </div>
 
         @if (_vramWarning is not null)
@@ -245,6 +281,9 @@ else
     private string? _error;
 
     private List<Server> _servers = new();
+    private int _selectedServerId;
+    private List<Instance> _instances = new();
+    private int _selectedInstanceId;
     private Instance? _instance;
 
     /// <summary>The Peak/Avg/Low stat cards sit between Throughput and KV cache by page-specific
@@ -347,7 +386,10 @@ else
             _onboarding = await Onboarding.GetStatusAsync();
             _servers = (await Servers.ListAsync()).ToList();
             if (_servers.Count > 0)
-                await LoadInstanceScopedDataAsync(_servers[0].Id);
+            {
+                _selectedServerId = _servers[0].Id;
+                await LoadServerScopedDataAsync();
+            }
         }
         catch (Exception ex)
         {
@@ -412,16 +454,55 @@ else
         }
     }
 
-    private async Task LoadInstanceScopedDataAsync(int serverId)
+    private async Task LoadServerScopedDataAsync()
     {
-        var instances = await Instances.ListByServerAsync(serverId);
-        _instance = instances.FirstOrDefault();
+        _instances = (await Instances.ListByServerAsync(_selectedServerId)).ToList();
+        _selectedInstanceId = _instances.FirstOrDefault()?.Id ?? 0;
+        _models = (await Models.ListByServerAsync(_selectedServerId)).ToList();
+        _recipes = (await Recipes.ListByServerAsync(_selectedServerId)).ToList();
+        await LoadInstanceScopedDataAsync();
+    }
+
+    private async Task LoadInstanceScopedDataAsync()
+    {
+        _instance = _instances.FirstOrDefault(i => i.Id == _selectedInstanceId);
+        _latestSample = null;
+        _genStats = null;
         if (_instance is null) return;
 
-        _models = (await Models.ListByServerAsync(serverId)).ToList();
-        _recipes = (await Recipes.ListByServerAsync(serverId)).ToList();
-
         await RefreshDeploymentStateAsync();
+    }
+
+    private async Task OnServerValueChangedAsync(string value)
+    {
+        if (!int.TryParse(value, out var id) || id == _selectedServerId)
+            return;
+        _selectedServerId = id;
+        _error = null;
+        try
+        {
+            await LoadServerScopedDataAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = "Could not load: " + ex.Message;
+        }
+    }
+
+    private async Task OnInstanceValueChangedAsync(string value)
+    {
+        if (!int.TryParse(value, out var id) || id == _selectedInstanceId)
+            return;
+        _selectedInstanceId = id;
+        _error = null;
+        try
+        {
+            await LoadInstanceScopedDataAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = "Could not load: " + ex.Message;
+        }
     }
 
     private async Task RefreshDeploymentStateAsync()
@@ -500,6 +581,12 @@ else
     private string VramText() => _gpuInfo is { TotalMb: { } total and > 0, UsedMb: { } used }
         ? $"{(used * 100.0 / total):0}%"
         : "n/a";
+
+    /// <summary>Only an engine that reports LiveState (today: Strata) ever reaches this --
+    /// capitalized as-is rather than switched over a fixed state list, so a state this
+    /// dashboard hasn't seen confirmed yet still shows something instead of disappearing.</summary>
+    private static string LiveStateLabel(string state) =>
+        state.Length == 0 ? state : char.ToUpperInvariant(state[0]) + state[1..];
 
     private void OpenCeremony(int? resumeDeploymentId, bool rollback = false)
     {
@@ -644,11 +731,16 @@ else
         // Avg can't be maintained incrementally without also removing samples that
         // age out of the rolling window, so it's just re-queried periodically instead
         // (only while samples are actually arriving — nothing changes while idle).
-        if (s.GenTps is > 0)
+        // Prefer the engine's own live rate over the counter-derived GenTps when it
+        // reports one -- GenTps is flat zero mid-generation for an engine whose token
+        // counter only advances at completion (confirmed live for Strata), which this
+        // in-memory running max/min would otherwise bake in as a false "Low".
+        var tps = s.LiveTokensPerSec ?? s.GenTps;
+        if (tps is > 0)
         {
             _genStats = _genStats is null
-                ? new GenerationThroughputStats { Peak = s.GenTps.Value, Avg = s.GenTps.Value, Low = s.GenTps.Value }
-                : _genStats with { Peak = Math.Max(_genStats.Peak, s.GenTps.Value), Low = Math.Min(_genStats.Low, s.GenTps.Value) };
+                ? new GenerationThroughputStats { Peak = tps.Value, Avg = tps.Value, Low = tps.Value }
+                : _genStats with { Peak = Math.Max(_genStats.Peak, tps.Value), Low = Math.Min(_genStats.Low, tps.Value) };
             await RefreshGenStatsAsync(s.SourceId, force: false);
         }
 

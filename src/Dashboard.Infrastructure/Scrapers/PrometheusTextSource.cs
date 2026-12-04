@@ -97,6 +97,8 @@ internal sealed class PrometheusTextSource
             E2eCount = model.E2eCount,
             QueueSum = model.QueueSum,
             QueueCount = model.QueueCount,
+            LiveTokensPerSec = model.LiveTokensPerSec,
+            LiveState = model.LiveState,
         };
     }
 
