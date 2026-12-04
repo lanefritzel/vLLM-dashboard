@@ -6,6 +6,7 @@
 @using Dashboard.Core.Abstractions
 @using Dashboard.Infrastructure.Persistence.V2
 @using Dashboard.Infrastructure.Proxy
+@using Dashboard.Web.Components.Shared
 @inject IServerService Servers
 @inject IInstanceService Instances
 @inject IRecipeService Recipes
@@ -13,6 +14,7 @@
 @inject ISupervisorClient SupervisorClient
 @inject IHttpClientFactory HttpClientFactory
 @inject NavigationManager Nav
+@inject IJSRuntime JS
 
 <PageTitle>Playground — vLLM Dashboard</PageTitle>
 
@@ -164,6 +166,27 @@ else
         }
     }
 
+    private bool _restoredSelectedServer;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || _restoredSelectedServer) return;
+        _restoredSelectedServer = true;
+        var id = await SelectedServerStorage.TryReadAsync(JS);
+        if (id is null || id == _selectedServerId || !_servers.Any(s => s.Id == id))
+            return;
+        _selectedServerId = id.Value;
+        try
+        {
+            await LoadServerScopedDataAsync();
+            StateHasChanged();
+        }
+        catch (Exception ex)
+        {
+            _error = "Could not load: " + ex.Message;
+        }
+    }
+
     private async Task LoadServerScopedDataAsync()
     {
         _instances = (await Instances.ListByServerAsync(_selectedServerId)).ToList();
@@ -195,6 +218,7 @@ else
         try
         {
             await LoadServerScopedDataAsync();
+            await SelectedServerStorage.SaveAsync(JS, id);
         }
         catch (Exception ex)
         {

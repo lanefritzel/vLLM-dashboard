@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -102,12 +104,22 @@ def main() -> None:
     p.add_argument("--fake-startup-log", default=None, metavar="FILE")
     p.add_argument("--fake-require-model", default=None, metavar="NAME",
                    help="400 any chat request whose model != NAME (proves the caller sent the alias)")
+    p.add_argument("--fake-exit-after", type=float, default=None, metavar="SECS", help="die mid-run")
     args = p.parse_args()
 
     if args.fake_startup_log:
         replay_startup_log(args.fake_startup_log)
 
     server = ThreadingHTTPServer((args.host, args.port), make_handler(args.alias, args.fake_require_model))
+
+    if args.fake_exit_after is not None:
+        def die_later() -> None:
+            time.sleep(args.fake_exit_after)
+            print(f"fake-llamacpp: --fake-exit-after {args.fake_exit_after}s elapsed, exiting.", flush=True)
+            os._exit(1)  # a plain thread can't exit the process via sys.exit()
+
+        threading.Thread(target=die_later, daemon=True).start()
+
     print(f"fake-llamacpp: listening on {args.host}:{args.port}, alias={args.alias}", flush=True)
     server.serve_forever()
 

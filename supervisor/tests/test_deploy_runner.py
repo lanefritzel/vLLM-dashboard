@@ -541,6 +541,42 @@ def test_version_fetch_backoff_resets_for_a_new_child(tmp_path, monkeypatch):
         pm.stop()
 
 
+def test_llamacpp_exit_after_ready_is_crashed_not_failed(tmp_path):
+    """Defense-in-depth companion to test_exit_after_ready_is_crashed_not_failed (vLLM): crash
+    detection and its debounce (_engine_is_alive/_watch_for_crash) have no engine-specific
+    branching for anything but Strata, so this exercises the exact same code path llama.cpp
+    actually runs through, confirming the shared logic (and its 2026-12-04 debounce fix) isn't
+    accidentally Strata- or vLLM-only."""
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="llamacpp")
+    port = free_port()
+
+    async def scenario():
+        argv = llamacpp_argv(port, "model-a") + ["--fake-exit-after", "2"]
+        ok = await runner.deploy_and_wait(argv, deployment_id="d1", health_timeout=10)
+        assert ok is True
+        assert runner.state == "ready"
+
+        for _ in range(100):
+            if runner.state == "crashed":
+                return
+            await asyncio.sleep(0.2)
+        raise AssertionError("never observed a crashed transition")
+
+    try:
+        run(scenario())
+
+        states = [e.state for e in runner.events_for("d1")]
+        assert states[-3:] == ["ready", "smoke", "crashed"]
+        report = runner.events_for("d1")[-1].detail
+        assert report["exit_code"] is not None
+
+        store = StateStore(tmp_path / "state.json")
+        assert store.load().last_run_outcome == "crashed"
+    finally:
+        pm.stop()
+
+
 # --- S4: engine-aware deploys (Strata, hosted) ---
 
 FAKE_STRATA = str(Path(__file__).parent.parent.parent / "tests" / "fake-strata" / "fake_strata.py")

@@ -94,11 +94,14 @@ def create_app(
             }
             # Not "and exit_code is None": for Strata (S4) the launcher's own
             # exit_code can be 0 (a normal, successful hand-off to the real
-            # engine it started, confirmed live 2026-12-03) while the group
-            # is still very much alive and serving -- is_group_alive() alone
-            # is the right "still healthy" signal; exit_code is reported
-            # separately below regardless.
-            vllm_healthy = process_manager.is_group_alive()
+            # engine it started, confirmed live 2026-12-03) while the real
+            # engine is still very much alive and serving -- but confirmed
+            # live too (2026-12-04): the real engine runs fully detached from
+            # the launcher's own process group by then, so is_group_alive()
+            # alone reports False even while it's serving. deploy_runner's own
+            # is_serving falls back to Strata's `--status` in that gap;
+            # exit_code is reported separately below regardless.
+            vllm_healthy = deploy_runner.is_serving
 
         # Read from the persisted state, not deploy_runner's in-memory copy:
         # after a restart into idle (P02's "last run wasn't healthy" rule),

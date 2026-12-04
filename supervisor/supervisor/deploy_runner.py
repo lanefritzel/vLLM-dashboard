@@ -55,6 +55,10 @@ RELEASED_ABSOLUTE_FLOOR_MB = 100
 HEALTH_POLL_INTERVAL_SECONDS = 1.0
 HEALTH_HEARTBEAT_INTERVAL_SECONDS = 10.0
 CRASH_WATCH_POLL_INTERVAL_SECONDS = 1.0
+# How long to wait before re-confirming a bad _engine_is_alive() reading (see
+# _watch_for_crash's own comment): Strata's --status check can itself answer slow under heavy
+# GPU load, which is exactly when a false "not alive" reading is most likely.
+CRASH_WATCH_CONFIRM_DELAY_SECONDS = 5.0
 LOG_BATCH_INTERVAL_SECONDS = 1.0
 DEFAULT_CHILD_PORT = 9999
 STARTUP_WATCH_INTERVAL_SECONDS = 1.0
@@ -180,6 +184,15 @@ class DeployRunner:
     @property
     def current_deployment_id(self) -> Optional[str]:
         return self._current_deployment_id
+
+    @property
+    def is_serving(self) -> bool:
+        """GET /admin/status's "is the engine actually up" signal -- _engine_is_alive(), not
+        a raw is_group_alive() (see that method's own doc comment): the same detached-daemon
+        gap that made the crash watcher misreport a live Strata deploy as crashed also made
+        this field misreport one as unhealthy, which is what the dashboard's Overview page
+        reads to decide whether to show "Serving" or "Stopped"/"No active model"."""
+        return self._engine_is_alive()
 
     @property
     def last_failure_report(self) -> Optional[FailureReport]:
@@ -809,24 +822,38 @@ class DeployRunner:
         """Runs only after a deploy reaches ready. If the child dies later
         (without an intervening deploy, which would have cancelled this
         task first), that's "crashed" -- doc 5's "it was serving and died",
-        distinct from "failed" (never got there)."""
+        distinct from "failed" (never got there).
+
+        This watcher is one-shot: once it records "crashed" it returns and never polls again,
+        so a single bad reading must never be trusted outright -- confirmed live (2026-12-04):
+        Strata's own `--status` check (what _engine_is_alive() falls back to once its launcher
+        has exited) can itself answer slow while the engine is busy serving a real burst of
+        traffic, exactly the moment a false "not alive" reading is most likely. A bad reading is
+        re-confirmed once, after CRASH_WATCH_CONFIRM_DELAY_SECONDS, before committing to
+        "crashed" -- a real crash still gets caught (just a few seconds slower), but a transient
+        blip no longer permanently wedges a deploy that's actually still serving fine into a
+        "crashed" state the dashboard can never recover from on its own."""
         try:
             while True:
                 await asyncio.sleep(CRASH_WATCH_POLL_INTERVAL_SECONDS)
-                if not await asyncio.to_thread(self._engine_is_alive):
-                    report = build_report(
-                        exit_code=self._process_manager.exit_code(),
-                        log_tail=self._process_manager.log_tail(),
-                        timed_out_while_alive=False,
-                    )
-                    self._last_failure_report = report
-                    self._record(deployment_id, "crashed", report.to_dict())
-                    self._push_report(deployment_id, report)
-                    state = self._state_store.load() or SupervisorState()
-                    state.last_run_outcome = "crashed"
-                    state.last_failure_report = report.to_dict()
-                    self._state_store.save(state)
-                    return
+                if await asyncio.to_thread(self._engine_is_alive):
+                    continue
+                await asyncio.sleep(CRASH_WATCH_CONFIRM_DELAY_SECONDS)
+                if await asyncio.to_thread(self._engine_is_alive):
+                    continue
+                report = build_report(
+                    exit_code=self._process_manager.exit_code(),
+                    log_tail=self._process_manager.log_tail(),
+                    timed_out_while_alive=False,
+                )
+                self._last_failure_report = report
+                self._record(deployment_id, "crashed", report.to_dict())
+                self._push_report(deployment_id, report)
+                state = self._state_store.load() or SupervisorState()
+                state.last_run_outcome = "crashed"
+                state.last_failure_report = report.to_dict()
+                self._state_store.save(state)
+                return
         except asyncio.CancelledError:
             pass  # superseded by a new deploy -- not actually a crash
 

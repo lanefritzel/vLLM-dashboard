@@ -463,6 +463,30 @@ def test_status_reports_the_engine_for_a_strata_supervisor(tmp_path):
     assert client.get("/admin/status", headers=auth_headers()).json()["engine"] == {"name": "strata", "version": None}
 
 
+def test_strata_status_reports_healthy_once_the_launcher_hands_off_to_a_detached_daemon(tmp_path, monkeypatch):
+    """The real reported bug (2026-12-04): once Strata's launcher legitimately exits (handing
+    off to its fully-detached daemon), is_group_alive() alone reads False even though the engine
+    is still serving -- /admin/status's vllm_healthy must reflect deploy_runner.is_serving
+    (which falls back to Strata's own --status), not a raw is_group_alive(), or the dashboard
+    shows "Stopped"/"No active model" for a deploy that's genuinely up and serving traffic."""
+    import asyncio, socket
+    fake = str(Path(__file__).parent.parent.parent / "tests" / "fake-strata" / "fake_strata.py")
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+    client = TestClient(create_app(pm, runner, StateStore(tmp_path / "state.json")))
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    try:
+        argv = [sys.executable, fake, "--port", str(port), "--model", "main"]
+        assert asyncio.run(runner.deploy_and_wait(argv, deployment_id="d1", health_timeout=10, smoke={"skip": True}))
+        monkeypatch.setattr(pm, "is_group_alive", lambda: False)
+        monkeypatch.setattr(runner, "_strata_is_serving", lambda: True)
+        assert client.get("/admin/status", headers=auth_headers()).json()["vllm_healthy"] is True
+    finally:
+        pm.stop()
+
+
 def test_strata_status_reports_the_childs_build_as_version(tmp_path):
     import asyncio, socket
     fake = str(Path(__file__).parent.parent.parent / "tests" / "fake-strata" / "fake_strata.py")

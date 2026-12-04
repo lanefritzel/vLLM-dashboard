@@ -285,6 +285,7 @@ else
     private List<Instance> _instances = new();
     private int _selectedInstanceId;
     private Instance? _instance;
+    private bool _restoredSelectedServer;
 
     /// <summary>The Peak/Avg/Low stat cards sit between Throughput and KV cache by page-specific
     /// design (they're generation-throughput history, not registered widgets), so those two are
@@ -426,6 +427,11 @@ else
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (firstRender && !_restoredSelectedServer)
+        {
+            _restoredSelectedServer = true;
+            await RestoreSelectedServerAsync();
+        }
         if (_instance is null) return;
         try
         {
@@ -482,6 +488,28 @@ else
         try
         {
             await LoadServerScopedDataAsync();
+            await Dashboard.Web.Components.Shared.SelectedServerStorage.SaveAsync(JS, id);
+        }
+        catch (Exception ex)
+        {
+            _error = "Could not load: " + ex.Message;
+        }
+    }
+
+    /// <summary>Reads back the server this browser last had selected (shared across every page
+    /// with its own server dropdown -- see SelectedServerStorage's own doc comment). Runs once,
+    /// after OnInitializedAsync has already loaded the first server's data -- a no-op (same id)
+    /// skips the reload instead of flashing data twice.</summary>
+    private async Task RestoreSelectedServerAsync()
+    {
+        var id = await Dashboard.Web.Components.Shared.SelectedServerStorage.TryReadAsync(JS);
+        if (id is null || id == _selectedServerId || !_servers.Any(s => s.Id == id))
+            return;
+        _selectedServerId = id.Value;
+        try
+        {
+            await LoadServerScopedDataAsync();
+            StateHasChanged();
         }
         catch (Exception ex)
         {
