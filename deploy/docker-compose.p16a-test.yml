@@ -151,6 +151,11 @@ services:
     environment:
       ADMIN_PORT: "18002"
       DASHBOARD_EVENT_URL: "http://127.0.0.1:18080/internal/supervisor-events"
+      # Strata's baked-in healthcheck.sh probes http://127.0.0.1:${PORT:-8080}/v1/models --
+      # must match this instance's configured Port (Servers page) or the container shows
+      # Docker-level "unhealthy" even while the supervisor's own /admin/status is healthy,
+      # confirmed live (2026-12-04) against a real deploy on port 8085.
+      PORT: "8085"
 
 networks:
   p16a-net:
