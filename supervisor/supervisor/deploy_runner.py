@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import json
+import subprocess
 import threading
 import time
 import urllib.error
@@ -29,7 +30,17 @@ from .gpu_backend import GpuBackend, GpuInfo, detect_backend
 from .log_store import DeploymentArchive
 from .process_manager import ProcessManager
 from .smoke_test import SmokeResult, resolve_smoke_config, run_smoke_test
-from .engines import VLLM, engine_info, extract_value, fetch_version, served_model_name as extract_served_model_name, tracker_for
+from .engines import (
+    STRATA,
+    VLLM,
+    engine_info,
+    extract_value,
+    fetch_version,
+    model_loaded,
+    resolve_served_model_name,
+    served_model_name as extract_served_model_name,
+    tracker_for,
+)
 from .state import StateStore, SupervisorState
 
 RELEASING_GPU_INITIAL_WAIT_SECONDS = 2.0
@@ -44,6 +55,10 @@ RELEASED_ABSOLUTE_FLOOR_MB = 100
 HEALTH_POLL_INTERVAL_SECONDS = 1.0
 HEALTH_HEARTBEAT_INTERVAL_SECONDS = 10.0
 CRASH_WATCH_POLL_INTERVAL_SECONDS = 1.0
+# How long to wait before re-confirming a bad _engine_is_alive() reading (see
+# _watch_for_crash's own comment): Strata's --status check can itself answer slow under heavy
+# GPU load, which is exactly when a false "not alive" reading is most likely.
+CRASH_WATCH_CONFIRM_DELAY_SECONDS = 5.0
 LOG_BATCH_INTERVAL_SECONDS = 1.0
 DEFAULT_CHILD_PORT = 9999
 STARTUP_WATCH_INTERVAL_SECONDS = 1.0
@@ -171,6 +186,15 @@ class DeployRunner:
         return self._current_deployment_id
 
     @property
+    def is_serving(self) -> bool:
+        """GET /admin/status's "is the engine actually up" signal -- _engine_is_alive(), not
+        a raw is_group_alive() (see that method's own doc comment): the same detached-daemon
+        gap that made the crash watcher misreport a live Strata deploy as crashed also made
+        this field misreport one as unhealthy, which is what the dashboard's Overview page
+        reads to decide whether to show "Serving" or "Stopped"/"No active model"."""
+        return self._engine_is_alive()
+
+    @property
     def last_failure_report(self) -> Optional[FailureReport]:
         return self._last_failure_report
 
@@ -201,7 +225,7 @@ class DeployRunner:
         (cached once read, per pid; a failed read backs off before the next probe); None while
         nothing is serving or the version can't be read."""
         info = self._process_manager.info
-        if info is not None and self._process_manager.is_running():
+        if info is not None and self._process_manager.is_group_alive():
             if self._version_pid != info.pid:  # a new child: forget the old one's result and backoff
                 self._version_pid, self._version = info.pid, None
                 self._version_next_try, self._version_delay = 0.0, VERSION_RETRY_INITIAL_SECONDS
@@ -374,7 +398,7 @@ class DeployRunner:
         start = time.monotonic()
         health_url = f"http://127.0.0.1:{port}/health"
         while time.monotonic() - start < max_wait:
-            if not self._process_manager.is_running():
+            if not self._process_manager.is_group_alive():
                 break
             if cancel_event is not None and cancel_event.is_set():
                 break
@@ -393,6 +417,64 @@ class DeployRunner:
             await asyncio.sleep(STARTUP_WATCH_INTERVAL_SECONDS)
         return time.monotonic() - start
 
+    def _strata_is_serving(self) -> bool:
+        """Whether Strata's own daemon (not the CLI client ProcessManager tracks) is actually
+        serving anything right now -- confirmed live (2026-12-03): `strata launch --status --no-tui`
+        prints "Nothing from `strata launch` is running." (exit 0) when idle, same message/exit
+        code `--stop` gives in that state. Used so a genuinely-first deploy (nothing has ever run)
+        doesn't get a fake "stopping"/"releasing_gpu" pair -- only a real redeploy, where the prior
+        daemon is still up, should show those events and call _stop_strata_daemon below.
+
+        Fails closed to "not serving" on any error (command missing, times out, etc): that's also
+        what every test environment sees, since the real `strata` binary only exists inside the
+        Strata container, never in CI/dev -- is_group_alive() still catches the launcher-client-
+        still-alive case on its own for those tests."""
+        try:
+            result = subprocess.run(
+                ["strata", "launch", "--status", "--no-tui"],
+                capture_output=True, text=True, timeout=10,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return "Nothing from `strata launch` is running." not in result.stdout
+
+    def _engine_is_alive(self) -> bool:
+        """The general "is the deployed engine still actually serving" check, everywhere that
+        question matters beyond _run_deploy's own stop-gate (Stop, Restart, Smoke test, the
+        crash watcher, mid-deploy Cancel) -- is_group_alive() alone is right for every engine
+        except Strata once its launcher has legitimately exited and handed off (confirmed live
+        2026-12-03: the real engine then runs fully detached, outside the launcher's own process
+        group), where it reports False even while the engine is still up and serving. Falls back
+        to _strata_is_serving() only in that gap, so the common case (is_group_alive() True)
+        never pays for an extra subprocess call."""
+        if self._process_manager.is_group_alive():
+            return True
+        return self._engine == STRATA and self._strata_is_serving()
+
+    def _stop_strata_daemon(self) -> None:
+        """Strata daemonizes its real engine into its own process group, fully detached from the
+        CLI client this supervisor spawns and tracks -- confirmed live (2026-12-03): the engine's
+        `strata_control.runtime` / `serve.server` / the engine binary itself each sit in their OWN
+        process group, reparented to PID 1, nothing in common with the client ProcessManager
+        tracks. ProcessManager.stop()'s os.killpg() on the client's own group can never reach any
+        of them -- confirmed live too: redeploying the exact same recipe produced "Already serving
+        these choices; nothing was restarted" every time, with VRAM never moving, because the real
+        engine was simply never asked to stop.
+
+        `strata launch --stop` is Strata's own teardown command for exactly this (confirmed live
+        against a real instance): it tore down the whole daemon tree when one was running, and
+        exits 0 with "Nothing from `strata launch` is running." when nothing was -- safe to call
+        unconditionally, including before a Strata instance's very first deploy. Swallows a failure
+        rather than raising: this is a best-effort teardown ahead of spawn() below, not something
+        that should block a deploy outright if the command itself is ever unavailable."""
+        try:
+            subprocess.run(
+                ["strata", "launch", "--stop", "--no-tui"],
+                capture_output=True, text=True, timeout=30,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
+
     async def _run_deploy(
         self,
         argv: list[str],
@@ -408,10 +490,19 @@ class DeployRunner:
         cancel_event = threading.Event()
         self._cancel_event = cancel_event
         try:
-            if self._process_manager.is_running():
+            # Strata's real engine can still be serving even once its launcher client has
+            # exited on its own (see _stop_strata_daemon's own comment for why
+            # ProcessManager.stop()'s os.killpg() can't reach it) -- _strata_is_serving() is the
+            # honest check for that case, so a genuinely-first deploy (nothing has ever run)
+            # still skips "stopping"/"releasing_gpu" the same as every other engine does.
+            strata_is_serving = self._engine == STRATA and await asyncio.to_thread(self._strata_is_serving)
+            if self._process_manager.is_group_alive() or strata_is_serving:
                 before_gpu = await asyncio.to_thread(self._gpu_backend.query)
                 self._record(deployment_id, "stopping")
-                await asyncio.to_thread(self._process_manager.stop, graceful_timeout)
+                if self._engine == STRATA:
+                    await asyncio.to_thread(self._stop_strata_daemon)
+                if self._process_manager.is_group_alive():
+                    await asyncio.to_thread(self._process_manager.stop, graceful_timeout)
                 self._record(deployment_id, "releasing_gpu")
                 vram_still_in_use = await asyncio.to_thread(self._wait_for_gpu_release, before_gpu)
 
@@ -441,14 +532,16 @@ class DeployRunner:
             health_budget = max(1.0, health_timeout - startup_elapsed)
             healthy = False
             timed_out_while_alive = False
+            model_parked = False  # S4.6: Strata-only -- /health kept answering 200 with loaded=false
             elapsed = 0.0
             sub_timeout = min(HEALTH_HEARTBEAT_INTERVAL_SECONDS, health_budget)
             while elapsed < health_budget:
                 this_timeout = min(sub_timeout, health_budget - elapsed)
-                healthy, timed_out_while_alive = await asyncio.to_thread(
-                    _wait_for_health, port, served_model_name, this_timeout, self._process_manager.is_running,
-                    cancel_event,
+                healthy, timed_out_while_alive, saw_parked = await asyncio.to_thread(
+                    _wait_for_health, port, served_model_name, this_timeout, self._process_manager.is_group_alive,
+                    cancel_event, self._engine,
                 )
+                model_parked = model_parked or saw_parked
                 elapsed += this_timeout
                 if healthy or not timed_out_while_alive or (cancel_event is not None and cancel_event.is_set()):
                     break
@@ -460,6 +553,23 @@ class DeployRunner:
                 # terminal "failed" that follows.
                 if elapsed < health_budget:
                     self._record(deployment_id, "waiting_health", {"elapsed_seconds": round(elapsed)})
+
+            if not healthy and model_parked:
+                # S4.6: the server came up and stayed healthy the whole wait -- it is simply
+                # serving a deliberately parked/lazy model (Strata only). That is not a deploy
+                # failure (the plan's own words: "unloaded and failed are distinguishable in
+                # the UI and in the state machine"), so this never reaches build_report/"failed"
+                # below, and the child is left running -- it is healthy, just not generating.
+                self._record(deployment_id, "unloaded")
+                self._last_failure_report = None
+                state = self._state_store.load() or SupervisorState()
+                state.last_argv = argv
+                state.last_run_outcome = "unloaded"
+                state.last_failure_report = None
+                self._state_store.save(state)
+                self._last_smoke_ok = None  # nothing loaded to smoke-test
+                self._post_ready_watcher = asyncio.create_task(self._watch_for_crash(deployment_id))
+                return True
 
             if not healthy:
                 report = build_report(
@@ -504,6 +614,11 @@ class DeployRunner:
             # to kill a running server over a bad canned-prompt answer.
             smoke_config = resolve_smoke_config(smoke)
             if smoke_config is not None:
+                if served_model_name is None:
+                    # S4.3: Strata never had a name from argv -- ask the engine, now that it's
+                    # actually up to answer (resolve_served_model_name is a no-op for every
+                    # other engine, which already got its name from argv above).
+                    served_model_name = await asyncio.to_thread(resolve_served_model_name, self._engine, port)
                 prompt, expect_substring = smoke_config
                 result = await asyncio.to_thread(run_smoke_test, port, served_model_name or "", prompt, expect_substring)
                 self._last_smoke_ok = result.ok
@@ -560,11 +675,13 @@ class DeployRunner:
         (-> 409 + state at the API layer) otherwise, same "works only when
         a model is serving" rule the page states."""
         info = self._process_manager.info
-        if self._state != "ready" or info is None or not self._process_manager.is_running():
+        if self._state != "ready" or info is None or not self._engine_is_alive():
             raise NotServingError(self._state)
-        served_model_name = extract_served_model_name(info.argv, self._engine) or ""
+        served_model_name = extract_served_model_name(info.argv, self._engine)
         port = _extract_port(info.argv)
-        result = await asyncio.to_thread(run_smoke_test, port, served_model_name)
+        if served_model_name is None:
+            served_model_name = await asyncio.to_thread(resolve_served_model_name, self._engine, port)
+        result = await asyncio.to_thread(run_smoke_test, port, served_model_name or "")
         self._last_smoke_ok = result.ok
         return result
 
@@ -579,12 +696,14 @@ class DeployRunner:
         auto-rollback (doc 5/7: fix the recipe and deploy is one model
         load, not two)."""
         info = self._process_manager.info
-        old_still_serving = self._process_manager.is_running() and (info is None or info.argv != argv)
+        old_still_serving = await asyncio.to_thread(self._engine_is_alive) and (info is None or info.argv != argv)
         if old_still_serving:
             self._record(deployment_id, "cancelled", {"phase": "pre_stop"})
             self._state = "ready"
             return
-        if self._process_manager.is_running():
+        if self._engine == STRATA:
+            await asyncio.to_thread(self._stop_strata_daemon)
+        if self._process_manager.is_group_alive():
             await asyncio.to_thread(self._process_manager.stop)
         self._record(deployment_id, "cancelled", {"phase": "post_stop"})
         self._state = "idle"
@@ -638,9 +757,12 @@ class DeployRunner:
             self._post_ready_watcher = None
 
         before = await asyncio.to_thread(self._gpu_backend.query)
-        was_running = self._process_manager.is_running()
+        was_running = await asyncio.to_thread(self._engine_is_alive)
         if was_running:
-            await asyncio.to_thread(self._process_manager.stop, graceful_timeout)
+            if self._engine == STRATA:
+                await asyncio.to_thread(self._stop_strata_daemon)
+            if self._process_manager.is_group_alive():
+                await asyncio.to_thread(self._process_manager.stop, graceful_timeout)
             current = await asyncio.to_thread(self._poll_gpu_release, before)
         else:
             current = before
@@ -663,7 +785,7 @@ class DeployRunner:
         /admin/deploy's own optional id -- omitted, one is generated the
         same way start_deploy always does."""
         info = self._process_manager.info
-        if self._state != "ready" or info is None or not self._process_manager.is_running():
+        if self._state != "ready" or info is None or not self._engine_is_alive():
             raise NotServingError(self._state)
         return self.start_deploy(list(info.argv), env=self._current_env, deployment_id=deployment_id)
 
@@ -700,24 +822,38 @@ class DeployRunner:
         """Runs only after a deploy reaches ready. If the child dies later
         (without an intervening deploy, which would have cancelled this
         task first), that's "crashed" -- doc 5's "it was serving and died",
-        distinct from "failed" (never got there)."""
+        distinct from "failed" (never got there).
+
+        This watcher is one-shot: once it records "crashed" it returns and never polls again,
+        so a single bad reading must never be trusted outright -- confirmed live (2026-12-04):
+        Strata's own `--status` check (what _engine_is_alive() falls back to once its launcher
+        has exited) can itself answer slow while the engine is busy serving a real burst of
+        traffic, exactly the moment a false "not alive" reading is most likely. A bad reading is
+        re-confirmed once, after CRASH_WATCH_CONFIRM_DELAY_SECONDS, before committing to
+        "crashed" -- a real crash still gets caught (just a few seconds slower), but a transient
+        blip no longer permanently wedges a deploy that's actually still serving fine into a
+        "crashed" state the dashboard can never recover from on its own."""
         try:
             while True:
                 await asyncio.sleep(CRASH_WATCH_POLL_INTERVAL_SECONDS)
-                if not self._process_manager.is_running():
-                    report = build_report(
-                        exit_code=self._process_manager.exit_code(),
-                        log_tail=self._process_manager.log_tail(),
-                        timed_out_while_alive=False,
-                    )
-                    self._last_failure_report = report
-                    self._record(deployment_id, "crashed", report.to_dict())
-                    self._push_report(deployment_id, report)
-                    state = self._state_store.load() or SupervisorState()
-                    state.last_run_outcome = "crashed"
-                    state.last_failure_report = report.to_dict()
-                    self._state_store.save(state)
-                    return
+                if await asyncio.to_thread(self._engine_is_alive):
+                    continue
+                await asyncio.sleep(CRASH_WATCH_CONFIRM_DELAY_SECONDS)
+                if await asyncio.to_thread(self._engine_is_alive):
+                    continue
+                report = build_report(
+                    exit_code=self._process_manager.exit_code(),
+                    log_tail=self._process_manager.log_tail(),
+                    timed_out_while_alive=False,
+                )
+                self._last_failure_report = report
+                self._record(deployment_id, "crashed", report.to_dict())
+                self._push_report(deployment_id, report)
+                state = self._state_store.load() or SupervisorState()
+                state.last_run_outcome = "crashed"
+                state.last_failure_report = report.to_dict()
+                self._state_store.save(state)
+                return
         except asyncio.CancelledError:
             pass  # superseded by a new deploy -- not actually a crash
 
@@ -757,40 +893,54 @@ def _quick_health_check(health_url: str) -> bool:
 
 def _wait_for_health(
     port: int, served_model_name: Optional[str], timeout: float, is_child_alive,
-    cancel_event: Optional[threading.Event] = None,
-) -> tuple[bool, bool]:
+    cancel_event: Optional[threading.Event] = None, engine: str = VLLM,
+) -> tuple[bool, bool, bool]:
     """Child alive (GET /health 200) and, when the argv names a served
     model, that name actually shows up in GET /v1/models -- not just that
     SOME model is listed (doc 5: "poll ... until the served model name ...
-    appears"). Returns (healthy, timed_out_while_alive) -- the second value
-    is what tells the caller "health_timeout" apart from "the child already
-    exited" (fail-fast: this returns the moment `is_child_alive()` goes
-    false, instead of sleeping out the rest of `timeout`). `cancel_event`
-    (P07) lets a pending Cancel wake this up within about a second instead
-    of waiting out the rest of `timeout` -- the return value in that case
-    is discarded anyway (asyncio delivers the CancelledError it's really
-    about once this call returns), so its exact shape doesn't matter."""
+    appears"). Returns (healthy, timed_out_while_alive, model_parked) -- the
+    second value is what tells the caller "health_timeout" apart from "the
+    child already exited" (fail-fast: this returns the moment
+    `is_child_alive()` goes false, instead of sleeping out the rest of
+    `timeout`). `cancel_event` (P07) lets a pending Cancel wake this up
+    within about a second instead of waiting out the rest of `timeout` --
+    the return value in that case is discarded anyway (asyncio delivers the
+    CancelledError it's really about once this call returns), so its exact
+    shape doesn't matter.
+
+    S4.6: for Strata, a 200 /health does not by itself mean the model is
+    loaded -- it can answer 200 while deliberately parked. `model_parked`
+    (the third value) is True whenever that happened at least once during
+    this wait, so the caller can tell "the server is healthy but its model
+    is parked" apart from a real failure. A no-op for every other engine,
+    whose own /health has no such split (200 already means loaded)."""
     deadline = time.monotonic() + timeout
     health_url = f"http://127.0.0.1:{port}/health"
     models_url = f"http://127.0.0.1:{port}/v1/models"
+    model_parked = False
     while time.monotonic() < deadline:
         if not is_child_alive():
-            return False, False
+            return False, False, model_parked
         if cancel_event is not None and cancel_event.is_set():
-            return False, True
+            return False, True, model_parked
         try:
             with urllib.request.urlopen(health_url, timeout=2) as resp:
                 if resp.status != 200:
                     time.sleep(HEALTH_POLL_INTERVAL_SECONDS)
                     continue
+                health_body = json.loads(resp.read()) if engine == STRATA else None
+            if engine == STRATA and not model_loaded(engine, health_body or {}):
+                model_parked = True
+                time.sleep(HEALTH_POLL_INTERVAL_SECONDS)
+                continue
             if served_model_name is None:
-                return True, True
+                return True, True, model_parked
             with urllib.request.urlopen(models_url, timeout=2) as resp:
                 data = json.loads(resp.read())
             names = [m.get("id") for m in data.get("data", [])]
             if served_model_name in names:
-                return True, True
+                return True, True, model_parked
         except (urllib.error.URLError, ConnectionError, TimeoutError, OSError, ValueError):
             pass
         time.sleep(HEALTH_POLL_INTERVAL_SECONDS)
-    return False, is_child_alive()
+    return False, is_child_alive(), model_parked

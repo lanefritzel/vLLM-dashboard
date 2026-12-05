@@ -45,6 +45,28 @@ def test_health_timeout_takes_precedence_over_other_markers():
     assert classify(exit_code=137, log_tail="OOM", timed_out_while_alive=True) == "health_timeout"
 
 
+def test_strata_boilerplate_disclaimer_alone_is_not_out_of_memory():
+    # Confirmed live (2026-12-04): Strata prints this verbatim on every startup after a
+    # non-graceful previous shutdown, regardless of the real cause -- its own "ran out of
+    # memory" mention must not, by itself, misclassify the crash.
+    tail = (
+        "[!] Last time, Strata did not end normally (the window was closed hard, "
+        "the power went off, or the computer ran out of memory). Your files are fine "
+        "and this start goes on as usual. If it stops again while loading, close other "
+        "programs and start again.\nStarting the engine and loading the model.\n"
+    )
+    assert classify(exit_code=1, log_tail=tail, timed_out_while_alive=False) == "process_exited"
+
+
+def test_a_real_oom_marker_alongside_the_strata_disclaimer_still_classifies():
+    tail = (
+        "[!] Last time, Strata did not end normally (the window was closed hard, "
+        "the power went off, or the computer ran out of memory). Your files are fine.\n"
+        "torch.OutOfMemoryError: CUDA out of memory\n"
+    )
+    assert classify(exit_code=1, log_tail=tail, timed_out_while_alive=False) == "out_of_memory"
+
+
 def test_build_report_carries_exit_code_and_tail_through():
     report = build_report(exit_code=1, log_tail="line1\nline2", timed_out_while_alive=False)
     assert report.reason == "process_exited"

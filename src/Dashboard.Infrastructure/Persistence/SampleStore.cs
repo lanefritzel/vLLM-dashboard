@@ -103,7 +103,17 @@ public sealed class SampleStore : ISampleStore
         Running = s.Running,
         Waiting = s.Waiting,
         KvPct = s.KvPct,
-        GenTps = s.GenTps,
+        // LiveTokensPerSec (Strata's true instantaneous strata:live_tok_s gauge) has no column
+        // of its own here -- confirmed live (2026-12-04): without this, the 30-day Peak/Avg/Low
+        // stats and the historical chart (both of which only ever read this GenTps column back,
+        // never LiveTokensPerSec) inherited GenTps's own known flaw for Strata (ThroughputWidget
+        // Source.Gen's doc comment: its generation_tokens_total counter only advances at request
+        // completion, so a rate derived from its delta is a brief huge spike, not a real
+        // sustained rate) -- a live Strata deploy showed an impossible 4611 tok/s peak this way.
+        // Preferring LiveTokensPerSec here, same as the live tile already does, is what actually
+        // fixes it for every reader downstream (history, rollups, Peak/Avg/Low) at the one place
+        // they all source from, instead of only the live number.
+        GenTps = s.LiveTokensPerSec ?? s.GenTps,
         PromptTps = s.PromptTps,
         ReqTps = s.ReqTps,
         TtftAvgSec = s.TtftAvgSec,

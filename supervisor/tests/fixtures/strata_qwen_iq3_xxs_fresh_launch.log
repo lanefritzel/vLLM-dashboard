@@ -1,0 +1,35 @@
+[!] The Arc Pro B70 is a B-series Arc card. It is new to Strata and we have not tested it ourselves, so pictures or long answers may fail on it. If something fails, start again with --vision off to turn pictures off, and tell us at https://github.com/Niko1221/Strata/issues (say it is a B-series card and attach the engine log).
+[!] No API key: anyone who can reach this port can use the model and its tools (they can read and change files on this computer). Leave --no-api-key out to get a key.
+    Checking the engine for this computer…
+  Engine 0.1.63 (sycl) is installed.  100%
+  Preparing the model files for this graphics card (once, a few minutes; nothing is downloaded)…   Used your prepared model files and wrote the run settings (strata-iq3_xxs.json); this card is not one the built-in downloader sets up.  100%
+    Writing this launch's settings…
+    Settings are saved.
+    Starting the engine and loading the model. The first start can take a few minutes.
+    Loading the model… 1 s
+    Loading the model… 2 s
+    Loading the model… 3 s
+    Loading the model… 4 s
+    Loading the model… 5 s
+    Loading the model… 6 s
+    Loading the model… 7 s
+    Loading the model… 8 s
+    Loading the model… 9 s
+    Loading the model… 10 s
+    Loading the model… 11 s
+    Loading the model… 12 s
+    Loading the model… 13 s
+    Loading the model… 14 s
+    The model is loaded and answering.
+    Ready: http://127.0.0.1:8085, http://192.168.0.170:8085
+    Strata is serving.
+
+Strata is serving.
+  This computer  http://127.0.0.1:8085/v1
+  Network        http://192.168.0.170:8085/v1
+  Anthropic apps http://127.0.0.1:8085   (Claude Code: ANTHROPIC_BASE_URL, no /v1 at the end)
+  Engine log     /home/lanef/.local/state/strata/launch/iq3_xxs-128k.engine.log   (follow it: strata logs --follow)
+[!] The downloader built into this Terminal sets up NVIDIA and AMD cards only (Intel Arc cards have a separate installer), so Strata wrote the run settings itself from the prepared model files already on this computer (strata-iq3_xxs.json). No model files were downloaded.
+  Watch it:    strata monitor --url http://127.0.0.1:8085
+  Connect an app:  strata connect opencode      Stop:  strata launch --stop
+  To keep these settings for next time, add --save-preset NAME.

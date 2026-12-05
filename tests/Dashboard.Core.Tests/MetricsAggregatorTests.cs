@@ -80,4 +80,34 @@ public class MetricsAggregatorTests
         var sample = new MetricsAggregator().Aggregate(prev, cur, T1);
         Assert.NotNull(sample.PrefixHitRatio); Assert.Equal(0.5, sample.PrefixHitRatio!.Value, 1e-6); // (20-10)/(40-20)
     }
+
+    // LiveTokensPerSec/LiveState are passed through as-is from the snapshot, never
+    // computed from a delta -- an engine that reports them already measured them in
+    // real time (unlike GenTps, which this aggregator derives from a counter).
+
+    [Fact]
+    public void LiveTokensPerSec_PassesThroughUnchanged_NotRateComputed()
+    {
+        var prev = new MetricsSnapshot { Ts = T0, Up = true, ModelName = "m", LiveTokensPerSec = 12.0 };
+        var cur = new MetricsSnapshot { Ts = T1, Up = true, ModelName = "m", LiveTokensPerSec = 47.6 };
+        var sample = new MetricsAggregator().Aggregate(prev, cur, T1);
+        Assert.Equal(47.6, sample.LiveTokensPerSec);
+    }
+
+    [Fact]
+    public void LiveState_PassesThroughUnchanged()
+    {
+        var cur = new MetricsSnapshot { Ts = T1, Up = true, ModelName = "m", LiveState = "generating" };
+        var sample = new MetricsAggregator().Aggregate(null, cur, T1);
+        Assert.Equal("generating", sample.LiveState);
+    }
+
+    [Fact]
+    public void LiveTokensPerSec_AndLiveState_StayNull_ForAnEngineThatDoesNotReportThem()
+    {
+        var cur = new MetricsSnapshot { Ts = T1, Up = true, ModelName = "m", GenTokensTotal = 100 };
+        var sample = new MetricsAggregator().Aggregate(null, cur, T1);
+        Assert.Null(sample.LiveTokensPerSec);
+        Assert.Null(sample.LiveState);
+    }
 }

@@ -36,7 +36,7 @@ public class Instance
     public string? ContainerName { get; set; }
 
     /// <summary>Which inference engine this instance's supervisor wraps, stored as
-    /// <see cref="SourceType"/>'s storage string ("vllm" | "llamacpp"). Drives which arg
+    /// <see cref="SourceType"/>'s storage string ("vllm" | "llamacpp" | "strata"). Drives which arg
     /// builder, compatibility rules and metrics source apply (P3).</summary>
     public string Engine { get; set; } = SourceType.Vllm.ToStorage();
 

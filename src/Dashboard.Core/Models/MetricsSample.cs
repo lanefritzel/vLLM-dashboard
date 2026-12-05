@@ -35,4 +35,10 @@ public sealed record MetricsSample
     public IReadOnlyList<string>? LoadedModels { get; init; }
     public long? TotalVramBytes { get; init; }
     public int? CatalogCount { get; init; }
+
+    // Live/instantaneous values straight from the snapshot -- not rate-computed by the
+    // aggregator, since an engine that reports these already measured them in real time.
+    // Null for an engine that doesn't report one (today: everything but Strata).
+    public double? LiveTokensPerSec { get; init; }
+    public string? LiveState { get; init; }
 }

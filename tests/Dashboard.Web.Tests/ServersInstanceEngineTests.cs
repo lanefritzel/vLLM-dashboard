@@ -170,4 +170,63 @@ public class ServersInstanceEngineTests : BunitContext
         Assert.Contains("ui-callout-success", callout);
         Assert.DoesNotContain("reports engine", callout);
     }
+
+    private static Instance Strata() => new()
+    {
+        Id = 4, ServerId = 1, Label = "strata", ProxySlug = "strata", Port = 8085, Engine = "strata",
+    };
+
+    /// <summary>S3.1: the instance table shows which engine a row is -- the badge is read
+    /// straight from EngineCapabilities.DisplayName, never a second hard-coded label.</summary>
+    [Fact]
+    public void InstanceRow_ShowsAnEngineBadge_ForEachEngine()
+    {
+        var cut = RenderPage(Llama(), Strata());
+        Assert.Contains(cut.FindAll(".ui-chip-static"), c => c.TextContent.Trim() == "llama.cpp");
+        Assert.Contains(cut.FindAll(".ui-chip-static"), c => c.TextContent.Trim() == "Strata");
+    }
+
+    /// <summary>S4: Strata is hosted now (like vLLM/llama.cpp), so a Strata instance with no
+    /// admin URL yet needs supervisor registration same as any other engine -- there is no
+    /// "attached (no supervisor)" state left to show.</summary>
+    [Fact]
+    public void InstanceRow_ForStrataWithNoAdminUrl_SaysNeedsSupervisorRegistration()
+    {
+        var cut = RenderPage(Strata());
+        Assert.Contains("needs supervisor registration", cut.Markup);
+        Assert.DoesNotContain("attached (no supervisor)", cut.Markup);
+    }
+
+    [Fact]
+    public void InstanceRow_ForANonAttachedEngineWithNoAdminUrl_StillSaysNeedsSupervisorRegistration()
+    {
+        var cut = RenderPage(Llama());
+        Assert.Contains("needs supervisor registration", cut.Markup);
+    }
+
+    /// <summary>S4: picking Strata in the instance dialog now generates its own real compose
+    /// block (Dockerfile.strata), the same as any other hosted engine -- never the llama.cpp
+    /// shape, and never the old attach-only callout.</summary>
+    [Fact]
+    public void InstanceDialog_ForStrata_ShowsItsOwnComposeBlock()
+    {
+        var cut = RenderPage();
+        cut.FindAll("button").First(b => b.TextContent.Trim() == "+ Add engine instance").Click();
+        cut.Find("#in-engine").Change("strata");
+
+        Assert.DoesNotContain("No compose snippet for an attached instance", cut.Markup);
+        Assert.Contains("Dockerfile.strata", cut.Markup);
+        Assert.DoesNotContain("Dockerfile.llamacpp", cut.Markup);
+    }
+
+    [Fact]
+    public void InstanceDialog_ForLlamaCpp_StillShowsAComposeBlock()
+    {
+        var cut = RenderPage();
+        cut.FindAll("button").First(b => b.TextContent.Trim() == "+ Add engine instance").Click();
+        cut.Find("#in-engine").Change("llamacpp");
+
+        Assert.DoesNotContain("No compose snippet for an attached instance", cut.Markup);
+        Assert.Contains("Dockerfile.llamacpp", cut.Markup);
+    }
 }

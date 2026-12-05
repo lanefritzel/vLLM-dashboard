@@ -31,6 +31,18 @@ class ProcessManager:
     def __init__(self) -> None:
         self._process: Optional[subprocess.Popen] = None
         self._info: Optional[ChildInfo] = None
+        # Remembered at spawn time, not looked up lazily from the child's own
+        # pid later -- start_new_session=True makes the child its own session
+        # AND process-group leader, so its pgid equals its own pid for that
+        # group's whole life, even once that original pid itself has exited
+        # and been reaped (os.getpgid(already-reaped-pid) raises
+        # ProcessLookupError; this stays valid). Needed for Strata (S4):
+        # `strata launch --no-tui` legitimately exits once the real engine
+        # is up (confirmed live, 2026-12-03), leaving the actual serving
+        # engine running in the SAME group, reparented to us -- is_running()
+        # alone can no longer tell "deploy is done for" from "launcher
+        # handed off to the engine it started".
+        self._pgid: Optional[int] = None
         # One ring buffer, bounded by bytes (~10MB, P05), is the single
         # source of truth for "recent output of the current child" --
         # GET /admin/logs reads it directly; the failure report (P03b)
@@ -50,8 +62,34 @@ class ProcessManager:
     def info(self) -> Optional[ChildInfo]:
         return self._info
 
+    @property
+    def pgid(self) -> Optional[int]:
+        """The remembered group id from spawn time (stable for the group's
+        whole life -- see __init__'s comment), not looked up lazily from a
+        pid that may already be gone. read_fdinfo_vram_used_mb (S4) needs
+        this to still find a Strata deploy's VRAM-holding process(es) after
+        its launcher has exited."""
+        return self._pgid
+
     def is_running(self) -> bool:
         return self._process is not None and self._process.poll() is None
+
+    def is_group_alive(self) -> bool:
+        """True if the originally-spawned child is still running itself, OR
+        anything else sharing its process group still is. For vLLM/llama.cpp
+        (the spawned process IS the server, nothing else shares its group)
+        this is identical to is_running(). For Strata it is the correct
+        "is this deploy still actually serving" check once the launcher has
+        exited by design -- see __init__'s comment."""
+        if self.is_running():
+            return True
+        if self._pgid is None:
+            return False
+        try:
+            os.killpg(self._pgid, 0)  # signal 0: existence check, nothing delivered
+            return True
+        except ProcessLookupError:
+            return False
 
     def exit_code(self) -> Optional[int]:
         return self._process.poll() if self._process is not None else None
@@ -96,6 +134,7 @@ class ProcessManager:
             bufsize=1,
         )
         self._process = process
+        self._pgid = process.pid  # start_new_session=True: this pid IS the new group's id
         self._info = ChildInfo(pid=process.pid, argv=list(argv), started_at=time.time())
 
         # One background thread does three things in sequence: pump the
@@ -131,25 +170,32 @@ class ProcessManager:
         """SIGTERM the child's process group, wait, SIGKILL if it's still
         alive. Matches doc 5's stop sequence (full VRAM-release check is
         P03a/P04 -- out of scope here). Polls rather than calling wait()
-        itself -- the reaper thread from spawn() already owns that call."""
-        if self._process is None or not self.is_running():
+        itself -- the reaper thread from spawn() already owns that call.
+
+        Signals the remembered pgid (not one looked up from self._process's
+        own pid), and proceeds even if the originally-spawned child has
+        already exited on its own (Strata, S4) -- there can still be a real
+        engine process alive in the same group that this must still reach,
+        which a since-reaped pid could no longer tell us how to find."""
+        if self._pgid is None:
             self._process = None
             return
-        pgid = os.getpgid(self._process.pid)
+        pgid = self._pgid
         try:
             os.killpg(pgid, signal.SIGTERM)
-            if not self._poll_until_exited(graceful_timeout):
+            if not self._poll_until_group_exited(graceful_timeout):
                 os.killpg(pgid, signal.SIGKILL)
-                self._poll_until_exited(timeout=5.0)
+                self._poll_until_group_exited(timeout=5.0)
         except ProcessLookupError:
             pass  # already gone
         finally:
             self._process = None
+            self._pgid = None
 
-    def _poll_until_exited(self, timeout: float) -> bool:
+    def _poll_until_group_exited(self, timeout: float) -> bool:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            if self._process is None or self._process.poll() is not None:
+            if not self.is_group_alive():
                 return True
             time.sleep(0.1)
-        return self._process is None or self._process.poll() is not None
+        return not self.is_group_alive()

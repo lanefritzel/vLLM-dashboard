@@ -52,6 +52,117 @@
             </UiField>
         </div>
 
+        @if (Engine == SourceType.Strata)
+        {
+            <div class="col-md-12">
+                <Callout Tone="info" Title="No served name or context size here">
+                    Strata's served name is set via the alias dial below, and context length comes
+                    from the model pack itself — neither is a flag this form sends.
+                </Callout>
+            </div>
+            <div class="col-md-12"><div class="card-title mb-0">Identity &amp; sampling</div></div>
+            <div class="col-md-4">
+                <UiField Label="Alias (served name)" For="rc-strata-alias" Hint="Config key aliases -- blank leaves Strata's own default.">
+                    <UiInput Id="rc-strata-alias" Value="@(_modelAlias ?? "")" ValueChanged="@(v => _modelAlias = string.IsNullOrWhiteSpace(v) ? null : v)" />
+                </UiField>
+            </div>
+            <div class="col-md-4">
+                <UiField Label="Temperature" For="rc-strata-temp">
+                    <UiInput Id="rc-strata-temp" Type="number" step="0.01" Value="@_temperature?.ToString()" ValueChanged="@(v => _temperature = double.TryParse(v, out var n) ? n : null)" Placeholder="engine default" />
+                </UiField>
+            </div>
+            <div class="col-md-4">
+                <UiField Label="Top P" For="rc-strata-topp">
+                    <UiInput Id="rc-strata-topp" Type="number" step="0.01" Value="@_topP?.ToString()" ValueChanged="@(v => _topP = double.TryParse(v, out var n) ? n : null)" Placeholder="engine default" />
+                </UiField>
+            </div>
+            <div class="col-md-4">
+                <UiField Label="Top K" For="rc-strata-topk">
+                    <UiInput Id="rc-strata-topk" Type="number" step="1" Value="@_topK?.ToString()" ValueChanged="@(v => _topK = double.TryParse(v, out var n) ? n : null)" Placeholder="engine default" />
+                </UiField>
+            </div>
+            <div class="col-md-4">
+                <UiField Label="Min P" For="rc-strata-minp">
+                    <UiInput Id="rc-strata-minp" Type="number" step="0.01" Value="@_minP?.ToString()" ValueChanged="@(v => _minP = double.TryParse(v, out var n) ? n : null)" Placeholder="engine default" />
+                </UiField>
+            </div>
+
+            <div class="col-md-12"><div class="card-title mb-0">Reasoning</div></div>
+            <div class="col-md-4">
+                <UiField Label="Reasoning budget (tokens)" For="rc-strata-budget">
+                    <UiInput Id="rc-strata-budget" Type="number" Value="@_reasoningBudgetTokens?.ToString()" ValueChanged="@(v => _reasoningBudgetTokens = int.TryParse(v, out var n) ? n : null)" Placeholder="unset" />
+                </UiField>
+            </div>
+            <div class="col-md-4">
+                <UiField Label="Anthropic thinking" For="rc-strata-thinking">
+                    <UiInput Id="rc-strata-thinking" Value="@(_anthropicThinking ?? "")" ValueChanged="@(v => _anthropicThinking = string.IsNullOrWhiteSpace(v) ? null : v)" Placeholder="unset" />
+                </UiField>
+            </div>
+            <div class="col-md-4">
+                <UiField Label="Effort position" For="rc-strata-effort">
+                    <UiInput Id="rc-strata-effort" Value="@(_effortPosition ?? "")" ValueChanged="@(v => _effortPosition = string.IsNullOrWhiteSpace(v) ? null : v)" Placeholder="unset" />
+                </UiField>
+            </div>
+            <div class="col-md-4">
+                <label class="ui-label" style="display:flex; align-items:center; gap: var(--ui-space-2);">
+                    <input type="checkbox" checked="@(_fitMaxTokens ?? false)" @onchange="@(e => _fitMaxTokens = (bool)e.Value!)" /> Fit max tokens
+                </label>
+            </div>
+
+            <div class="col-md-12"><div class="card-title mb-0">Context &amp; drafting</div></div>
+            <div class="col-md-4">
+                <UiField Label="Context (--context)" For="rc-strata-context"
+                         Hint="32k, 64k, 128k, 256k, or a raw token count. Blank leaves the model pack's own default.">
+                    <UiInput Id="rc-strata-context" Value="@(_context ?? "")" ValueChanged="@(v => _context = string.IsNullOrWhiteSpace(v) ? null : v)" Placeholder="pack default" />
+                </UiField>
+            </div>
+            <div class="col-md-4">
+                <UiField Label="Drafting (--drafting)" For="rc-strata-drafting"
+                         Hint="@DraftingHint">
+                    <UiSelect Id="rc-strata-drafting" Value="@(_drafting ?? "")" ValueChanged="@(v => _drafting = string.IsNullOrWhiteSpace(v) ? null : v)">
+                        <option value="">Engine default</option>
+                        <option value="auto" disabled="@(_mtp == false)">Auto (best available, falls back to MTP)</option>
+                        <option value="mtp" disabled="@(_mtp == false)">MTP only</option>
+                        <option value="dflash2">DFlash2 only</option>
+                        <option value="dfly">DFly only</option>
+                        <option value="off">No speculative drafting</option>
+                    </UiSelect>
+                </UiField>
+            </div>
+            <div class="col-md-4">
+                <UiField Label="MTP fallback (--mtp)" For="rc-strata-mtp" Hint="Only matters when Drafting is Auto or MTP only -- has no effect on DFlash2, DFly, or No speculative drafting.">
+                    <UiSelect Id="rc-strata-mtp" Value="@MtpSelectValue" ValueChanged="@OnMtpChanged">
+                        <option value="">Engine default (on)</option>
+                        <option value="on">On</option>
+                        <option value="off">Off</option>
+                    </UiSelect>
+                </UiField>
+            </div>
+
+            <div class="col-md-12"><div class="card-title mb-0">Lifecycle &amp; memory</div></div>
+            <div class="col-md-3">
+                <label class="ui-label" style="display:flex; align-items:center; gap: var(--ui-space-2);">
+                    <input type="checkbox" checked="@(_lazyLoad ?? false)" @onchange="@(e => _lazyLoad = (bool)e.Value!)" /> Lazy load
+                </label>
+            </div>
+            <div class="col-md-3">
+                <UiField Label="Idle unload (s)" For="rc-strata-idle">
+                    <UiInput Id="rc-strata-idle" Type="number" Value="@_idleUnloadSeconds?.ToString()" ValueChanged="@(v => _idleUnloadSeconds = int.TryParse(v, out var n) ? n : null)" Placeholder="unset" />
+                </UiField>
+            </div>
+            <div class="col-md-3">
+                <UiField Label="Engine silence (s)" For="rc-strata-silence">
+                    <UiInput Id="rc-strata-silence" Type="number" Value="@_engineSilenceSeconds?.ToString()" ValueChanged="@(v => _engineSilenceSeconds = int.TryParse(v, out var n) ? n : null)" Placeholder="unset" />
+                </UiField>
+            </div>
+            <div class="col-md-3">
+                <UiField Label="VRAM reserve (MiB)" For="rc-strata-vram">
+                    <UiInput Id="rc-strata-vram" Type="number" Value="@_vramReserveMib?.ToString()" ValueChanged="@(v => _vramReserveMib = int.TryParse(v, out var n) ? n : null)" Placeholder="unset" />
+                </UiField>
+            </div>
+        }
+        else
+        {
         <div class="col-md-12"><div class="card-title mb-0">@(EngineCapabilities.Has(Engine, EngineCapability.TuningDials) ? "Sizing & memory" : "Sizing")</div></div>
         <div class="col-md-4">
             <UiField Label="@MaxLenLabel" For="rc-max-len">
@@ -128,6 +239,7 @@
                 </UiField>
             </div>
         }
+        }
 
         @if (Engine == SourceType.LlamaCpp)
         {
@@ -191,13 +303,42 @@
     /// engine: sections for dials the engine doesn't have are hidden, and validation uses its rules.</summary>
     [Parameter] public SourceType Engine { get; set; } = SourceType.Vllm;
 
+    /// <summary>"Auto"/"MTP only" fall back to the MTP draft layer -- disabled in the dropdown
+    /// (see the Drafting UiSelect's own "disabled" binding) when MTP is explicitly off, since
+    /// picking either while MTP is off is a contradiction (the fallback has nowhere to go).
+    /// DFlash2/DFly/off don't read Mtp at all, so the hint says so rather than overstating it.</summary>
+    private string DraftingHint =>
+        "Which drafter strategy runs. \"Auto (best available...)\" and \"MTP only\" both need MTP fallback"
+        + " (right) switched on -- disabled above whenever it's explicitly Off.";
+
+    /// <summary>The MTP tri-state select's own value: "" for unset (Strata's own default, which
+    /// is on), "on"/"off" for an explicit choice -- distinct string values so an unset recipe and
+    /// an explicitly-off one no longer render identically the way the old plain checkbox did.</summary>
+    private string MtpSelectValue => _mtp switch { true => "on", false => "off", null => "" };
+
+    /// <summary>Turning MTP off while Drafting is still "auto"/"mtp" would silently save a
+    /// contradiction (a fallback pointed at a drafter that's also turned off) -- clearing it back
+    /// to engine-default here keeps the saved recipe consistent with what the disabled options
+    /// above already communicate, instead of relying on the user to notice and fix it themselves.</summary>
+    private void OnMtpChanged(string value)
+    {
+        _mtp = value switch { "on" => true, "off" => false, _ => null };
+        if (_mtp == false && (_drafting == "auto" || _drafting == "mtp"))
+            _drafting = null;
+    }
+
+    /// <summary>Only read on the SetsNameAndContextViaArgv branch (Strata renders the callout
+    /// instead) -- never called for Strata, so the throwing switch arm in ContextLengthFlag is
+    /// never hit from here. Gate first, then harden (plan S1.8).</summary>
     private string MaxLenLabel => EngineCapabilities.Has(Engine, EngineCapability.TuningDials)
         ? "Max model length"
         : $"Context size ({EngineCapabilities.ContextLengthFlag(Engine)})";
 
     private string ServedNameHint =>
         "Pre-filled from the instance's currently-active served name (or \"main\" when nothing is active). A different value here changes what API clients request this model by once swapped in — you'll be asked to confirm that at swap time."
-        + (EngineCapabilities.Has(Engine, EngineCapability.TuningDials) ? "" : $" Passed to {EngineCapabilities.DisplayName(Engine)} as {EngineCapabilities.ServedNameFlag(Engine)}.");
+        + (!EngineCapabilities.SetsNameAndContextViaArgv(Engine)
+            ? " Strata's served name is a config alias, not an argv flag -- not sent by this form yet."
+            : EngineCapabilities.Has(Engine, EngineCapability.TuningDials) ? "" : $" Passed to {EngineCapabilities.DisplayName(Engine)} as {EngineCapabilities.ServedNameFlag(Engine)}.");
 
     /// <summary>The model picked for validation context (model-dependent rules) --
     /// null skips those, same as a recipe being model-agnostic at save time.</summary>
@@ -222,6 +363,22 @@
     private string? _toolCallParser;
     private string? _reasoningParser;
     private Dashboard.Core.Recipes.LlamaCppGpuLayers _gpuLayers;
+    private string? _modelAlias;
+    private double? _temperature;
+    private double? _topP;
+    private double? _topK;
+    private double? _minP;
+    private int? _reasoningBudgetTokens;
+    private string? _anthropicThinking;
+    private string? _effortPosition;
+    private bool? _fitMaxTokens;
+    private bool? _mtp;
+    private bool? _lazyLoad;
+    private int? _idleUnloadSeconds;
+    private int? _engineSilenceSeconds;
+    private int? _vramReserveMib;
+    private string? _context;
+    private string? _drafting;
     private List<(string Key, string Value)> _extraArgs = new();
     private List<(string Key, string Value)> _extraEnv = new();
 
@@ -253,6 +410,22 @@
         _toolCallParser = Model.ToolCallParser;
         _reasoningParser = Model.ReasoningParser;
         _gpuLayers = Dashboard.Core.Recipes.LlamaCppGpuLayersExtensions.FromStorage(Model.GpuLayers);
+        _modelAlias = Model.ModelAlias;
+        _temperature = Model.Temperature;
+        _topP = Model.TopP;
+        _topK = Model.TopK;
+        _minP = Model.MinP;
+        _reasoningBudgetTokens = Model.ReasoningBudgetTokens;
+        _anthropicThinking = Model.AnthropicThinking;
+        _effortPosition = Model.EffortPosition;
+        _fitMaxTokens = Model.FitMaxTokens;
+        _mtp = Model.Mtp;
+        _lazyLoad = Model.LazyLoad;
+        _idleUnloadSeconds = Model.IdleUnloadSeconds;
+        _engineSilenceSeconds = Model.EngineSilenceSeconds;
+        _vramReserveMib = Model.VramReserveMib;
+        _context = Model.Context;
+        _drafting = Model.Drafting;
         _extraArgs = ParseRows(Model.ExtraArgs);
         _extraEnv = ParseRows(Model.ExtraEnv);
 
@@ -299,6 +472,22 @@
         ToolCallParser = _toolCallParser,
         ReasoningParser = _reasoningParser,
         GpuLayers = Dashboard.Core.Recipes.LlamaCppGpuLayersExtensions.ToStorage(_gpuLayers),
+        ModelAlias = _modelAlias,
+        Temperature = _temperature,
+        TopP = _topP,
+        TopK = _topK,
+        MinP = _minP,
+        ReasoningBudgetTokens = _reasoningBudgetTokens,
+        AnthropicThinking = _anthropicThinking,
+        EffortPosition = _effortPosition,
+        FitMaxTokens = _fitMaxTokens,
+        Mtp = _mtp,
+        LazyLoad = _lazyLoad,
+        IdleUnloadSeconds = _idleUnloadSeconds,
+        EngineSilenceSeconds = _engineSilenceSeconds,
+        VramReserveMib = _vramReserveMib,
+        Context = _context,
+        Drafting = _drafting,
         ExtraArgs = SerializeRows(_extraArgs),
         ExtraEnv = SerializeRows(_extraEnv),
     };

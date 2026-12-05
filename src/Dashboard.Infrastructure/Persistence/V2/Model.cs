@@ -21,6 +21,14 @@ public class Model
     /// <summary>Intrinsic, read from config.json when present — never user-set.</summary>
     public string? Quantization { get; set; }
 
+    /// <summary>The exact token Strata's own <c>--model</c> flag expects for this model
+    /// (e.g. "iq3_xxs", "sq-10") -- distinct from <see cref="Quantization"/>, which is
+    /// auto-detected from config.json and usually absent for a raw GGUF/pack folder (the
+    /// case this field exists for). User-set, since there is nothing to detect it from.
+    /// Null for a model nobody has launched on Strata; harmless for vLLM/llama.cpp models,
+    /// which never read it.</summary>
+    public string? StrataQuant { get; set; }
+
     public string LoadFormat { get; set; } = "auto";
 
     /// <summary>Parsed config.json (max_position_embeddings, ...), stored as jsonb.</summary>

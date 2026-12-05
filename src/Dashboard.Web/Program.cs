@@ -123,6 +123,7 @@ builder.Services.AddSingleton<IInferenceProbe, Dashboard.Application.Metrics.Inf
 // class plus one line here, nothing else.
 builder.Services.AddSingleton<Dashboard.Web.Metrics.IMetricsWidgetSource, Dashboard.Web.Metrics.ThroughputWidgetSource>();
 builder.Services.AddSingleton<Dashboard.Web.Metrics.IMetricsWidgetSource, Dashboard.Web.Metrics.KvCacheWidgetSource>();
+builder.Services.AddSingleton<Dashboard.Web.Metrics.IMetricsWidgetSource, Dashboard.Web.Metrics.StrataContextUsageWidgetSource>();
 builder.Services.AddSingleton<Dashboard.Web.Metrics.IMetricsWidgetCatalog, Dashboard.Web.Metrics.MetricsWidgetCatalog>();
 // P7: the proxy (observing a real llama.cpp stream) and the poller (scraping /metrics)
 // are two producers feeding the same IMetricsService/MetricsHub consumer -- this is the
@@ -142,6 +143,14 @@ builder.Services.AddSingleton<Dashboard.Infrastructure.Visualizer.IVisualizerSin
 builder.Services.AddSingleton<Dashboard.Infrastructure.Visualizer.IVisualizerEndpointResolver, Dashboard.Infrastructure.Visualizer.InstanceVisualizerEndpointResolver>();
 builder.Services.AddSingleton<Dashboard.Infrastructure.Visualizer.VisualizerFeedService>();
 builder.Services.AddSingleton<Dashboard.Infrastructure.Visualizer.VisualizerControlService>();
+
+// S5.2/S5.8: Strata's expert map -- a poll, not a stream, and its own hub (ExpertHeatHub),
+// kept structurally separate from the vLLM activation-map feed above so a frame from one
+// can never reach the other's control, even by a shared group name.
+builder.Services.Configure<Dashboard.Infrastructure.Visualizer.ExpertHeatOptions>(builder.Configuration.GetSection("ExpertHeat"));
+builder.Services.AddSingleton<Dashboard.Infrastructure.Visualizer.IExpertHeatSink, Dashboard.Infrastructure.Visualizer.SignalRExpertHeatSink>();
+builder.Services.AddSingleton<Dashboard.Infrastructure.Visualizer.IExpertHeatEndpointResolver, Dashboard.Infrastructure.Visualizer.InstanceExpertHeatEndpointResolver>();
+builder.Services.AddSingleton<Dashboard.Infrastructure.Visualizer.StrataExpertHeatFeedService>();
 
 // Read-only write guard (P12) -- registered before the V2 services below
 // since they all depend on it.
@@ -224,6 +233,7 @@ app.MapHub<MetricsHub>("/metrics-hub").RequireAuthorization();
 app.MapHub<Dashboard.Infrastructure.Proxy.TrafficHub>("/traffic-hub").RequireAuthorization();
 app.MapHub<Dashboard.Infrastructure.Events.DeploymentHub>("/deployment-hub").RequireAuthorization();
 app.MapHub<Dashboard.Infrastructure.Visualizer.VisualizerHub>("/visualizer-hub").RequireAuthorization();
+app.MapHub<Dashboard.Infrastructure.Visualizer.ExpertHeatHub>("/expert-heat-hub").RequireAuthorization();
 
 // Supervisor event receiver (P10b) -- machine-to-machine, NOT under /proxy
 // and NOT the cookie login (doc 5): it's reachable on the published port

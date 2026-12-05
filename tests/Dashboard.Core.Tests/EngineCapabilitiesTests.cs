@@ -10,20 +10,48 @@ public class EngineCapabilitiesTests
     [Theory]
     [InlineData(SourceType.Vllm, true)]
     [InlineData(SourceType.LlamaCpp, true)]
+    [InlineData(SourceType.Strata, false)]
     public void ReportsKvCacheUsage(SourceType engine, bool expected) =>
         Assert.Equal(expected, EngineCapabilities.Has(engine, EngineCapability.KvCacheUsage));
 
     [Theory]
     [InlineData(SourceType.Vllm, true)]
     [InlineData(SourceType.LlamaCpp, false)]
-    public void HasNeuronMap(SourceType engine, bool expected) =>
-        Assert.Equal(expected, EngineCapabilities.Has(engine, EngineCapability.NeuronMap));
+    [InlineData(SourceType.Strata, false)]
+    public void HasActivationMap(SourceType engine, bool expected) =>
+        Assert.Equal(expected, EngineCapabilities.Has(engine, EngineCapability.ActivationMap));
+
+    /// <summary>Plan S3.4: the tile KvCacheUsage's own doc comment promised, reusing the exact
+    /// same MetricsSnapshot.KvPct value but under a Strata-only, correctly-worded label. Must
+    /// never overlap with KvCacheUsage -- the two labels mean different things, and this engine
+    /// capability model is how the UI tells them apart.</summary>
+    [Theory]
+    [InlineData(SourceType.Vllm, false)]
+    [InlineData(SourceType.LlamaCpp, false)]
+    [InlineData(SourceType.Strata, true)]
+    public void HasStrataRequestContextUsage_IsStrataOnly_AndNeverTrueWhereKvCacheUsageIs(SourceType engine, bool expected)
+    {
+        Assert.Equal(expected, EngineCapabilities.Has(engine, EngineCapability.StrataRequestContextUsage));
+        Assert.False(EngineCapabilities.Has(engine, EngineCapability.KvCacheUsage) &&
+                     EngineCapabilities.Has(engine, EngineCapability.StrataRequestContextUsage));
+    }
 
     [Theory]
     [InlineData(SourceType.Vllm, true)]
     [InlineData(SourceType.LlamaCpp, false)]
+    [InlineData(SourceType.Strata, false)]
     public void HasWarmupPhase(SourceType engine, bool expected) =>
         Assert.Equal(expected, EngineCapabilities.Has(engine, EngineCapability.WarmupPhase));
+
+    /// <summary>The flag that answers which probe is worth running, not what it found --
+    /// see ExpertHeatCapability and StrataExpertHeatProbeTests for the probe result itself
+    /// (S5.1).</summary>
+    [Theory]
+    [InlineData(SourceType.Vllm, false)]
+    [InlineData(SourceType.LlamaCpp, false)]
+    [InlineData(SourceType.Strata, true)]
+    public void CanProbeExpertHeat_IsStrataOnly(SourceType engine, bool expected) =>
+        Assert.Equal(expected, EngineCapabilities.CanProbeExpertHeat(engine));
 
     [Theory]
     [InlineData(SourceType.Vllm, "vLLM")]
@@ -45,9 +73,23 @@ public class EngineCapabilitiesTests
     [Fact]
     public void Options_AreTheUserSelectableEngines_VllmFirst()
     {
-        Assert.Equal(["vllm", "llamacpp"], EngineCapabilities.Options.Select(o => o.Storage));
+        Assert.Equal(["vllm", "llamacpp", "strata"], EngineCapabilities.Options.Select(o => o.Storage));
         Assert.Equal(SourceType.Vllm, EngineCapabilities.DefaultEngine.Type);
     }
+
+    [Theory]
+    [InlineData("strata", true)]
+    [InlineData("Strata", false)]
+    [InlineData("strtata", false)]
+    public void IsKnownEngine_RejectsStrataTypos_AndTheCapitalisedLabel(string value, bool expected) =>
+        Assert.Equal(expected, EngineCapabilities.IsKnownEngine(value));
+
+    /// <summary>FromStorage maps anything unrecognised to vLLM -- deliberate, for old rows, but it
+    /// means a stored typo becomes a silent vLLM instance. IsKnownEngine is the only guard, and this
+    /// pins the trap for a Strata typo specifically so it stays visible.</summary>
+    [Fact]
+    public void FromStorage_MapsAStrataTypoToVllm_SilentlyByDesign() =>
+        Assert.Equal(SourceType.Vllm, SourceTypeExtensions.FromStorage("strtata"));
 
     [Fact]
     public void EveryOption_RoundTripsThroughStorage_IsKnown_AndHasALabel()
@@ -61,12 +103,23 @@ public class EngineCapabilitiesTests
         }
     }
 
+    /// <summary>S4.1 gave Strata a real arg builder (StrataEngineBuilder), so every option in
+    /// the picker now has one -- there is no attach-only engine left to except.</summary>
     [Fact]
-    public void EveryOption_HasAnArgBuilder_SoThePickerNeverOffersAnEngineThatCantDeploy()
+    public void EveryOption_HasAnArgBuilder()
     {
         foreach (var o in EngineCapabilities.Options)
             Assert.Equal(o.Type, new ArgBuilderFactory().Create(o.Type).Engine);
     }
+
+    /// <summary>S3.2's flag (Overview reads it to disable deploy/stop/restart/swap for an
+    /// attached instance) -- S4 flipped Strata to hosted, so no engine is attach-only today.</summary>
+    [Theory]
+    [InlineData(SourceType.Vllm)]
+    [InlineData(SourceType.LlamaCpp)]
+    [InlineData(SourceType.Strata)]
+    public void IsAttachOnly_IsFalseForEveryEngine(SourceType engine) =>
+        Assert.False(EngineCapabilities.IsAttachOnly(engine));
 
     [Fact]
     public void IsKnownEngine_IsDerivedFromTheOptions_NotASecondList()
@@ -81,8 +134,26 @@ public class EngineCapabilitiesTests
     [Theory]
     [InlineData(SourceType.Vllm, true)]
     [InlineData(SourceType.LlamaCpp, false)]
+    [InlineData(SourceType.Strata, false)]
     public void HasTuningDials(SourceType engine, bool expected) =>
         Assert.Equal(expected, EngineCapabilities.Has(engine, EngineCapability.TuningDials));
+
+    /// <summary>S1.8: Strata takes neither its served name nor its context length as an argv
+    /// token, so a UI call site must gate on this before calling ServedNameFlag/ContextLengthFlag.</summary>
+    [Theory]
+    [InlineData(SourceType.Vllm, true)]
+    [InlineData(SourceType.LlamaCpp, true)]
+    [InlineData(SourceType.Strata, false)]
+    public void SetsNameAndContextViaArgv_IsFalseOnlyForStrata(SourceType engine, bool expected) =>
+        Assert.Equal(expected, EngineCapabilities.SetsNameAndContextViaArgv(engine));
+
+    [Fact]
+    public void ServedNameFlag_ThrowsForStrata_InsteadOfFallingThroughToVllm() =>
+        Assert.Throws<NotSupportedException>(() => EngineCapabilities.ServedNameFlag(SourceType.Strata));
+
+    [Fact]
+    public void ContextLengthFlag_ThrowsForStrata_InsteadOfFallingThroughToVllm() =>
+        Assert.Throws<NotSupportedException>(() => EngineCapabilities.ContextLengthFlag(SourceType.Strata));
 
     [Fact]
     public void FlagLabels_AreExactlyTheFlagsEachArgBuilderEmits()

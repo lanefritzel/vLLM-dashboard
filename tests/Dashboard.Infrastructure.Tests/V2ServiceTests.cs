@@ -544,6 +544,34 @@ public class V2ServiceTests(PostgresFixture postgres)
     }
 
     [Fact]
+    public async Task RecipeService_CreateWithBfloat16_OnIntelServerWhoseInstancesAreAllStrata_Passes()
+    {
+        // Strata, same as llama.cpp, has no dtype rule of its own -- a server whose
+        // instances are all Strata must resolve to Strata, not fall through to the
+        // vLLM default (ResolveEngineAsync previously only special-cased llama.cpp).
+        var scopeFactory = await NewMigratedScopeFactoryAsync();
+        var server = await SeedServerAsync(scopeFactory, gpuName: "Intel Arc A770");
+        await AddInstanceAsync(scopeFactory, server.Id, "strata", "strata-a");
+        var service = new RecipeService(scopeFactory, new ReadOnlyGuard());
+
+        var created = await service.CreateAsync(new Recipe { ServerId = server.Id, Name = "ok", ServedModelName = "main", Dtype = "bfloat16" });
+        Assert.True(created.Id > 0);
+    }
+
+    [Fact]
+    public async Task RecipeService_CreateWithBfloat16_OnIntelServerWithAMixOfStrataAndVllm_StillRejected()
+    {
+        var scopeFactory = await NewMigratedScopeFactoryAsync();
+        var server = await SeedServerAsync(scopeFactory, gpuName: "Intel Arc A770");
+        await AddInstanceAsync(scopeFactory, server.Id, "strata", "strata-a");
+        await AddInstanceAsync(scopeFactory, server.Id, "vllm", "vllm-a"); // mixed: the recipe could land on vLLM
+        var service = new RecipeService(scopeFactory, new ReadOnlyGuard());
+
+        await Assert.ThrowsAsync<ArgumentException>(() => service.CreateAsync(
+            new Recipe { ServerId = server.Id, Name = "bad", ServedModelName = "main", Dtype = "bfloat16" }));
+    }
+
+    [Fact]
     public async Task RecipeService_ValidateAsync_UsesTheGivenEngine()
     {
         var scopeFactory = await NewMigratedScopeFactoryAsync();

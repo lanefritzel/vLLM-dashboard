@@ -177,4 +177,45 @@ public class ComposeSnippetTests
     {
         Assert.Throws<NotSupportedException>(() => ComposeSnippet.Generate(Req(SourceType.Ollama, GpuVendor.None)));
     }
+
+    /// <summary>S4: Strata is hosted now, with its own Dockerfile -- must not fall through to
+    /// the llama.cpp branch (its "vllm" check is false for every non-vLLM engine) or need a
+    /// BASE_IMAGE override (Dockerfile.strata's own ARG default already pins the confirmed
+    /// SYCL image).</summary>
+    [Fact]
+    public void Strata_Cpu_UsesItsOwnDockerfile_AndNeedsNoBaseImageOverride()
+    {
+        var text = ComposeSnippet.Generate(Req(SourceType.Strata, GpuVendor.None));
+
+        Assert.Equal("""
+              supervisor:
+                build:
+                  context: ./supervisor
+                  dockerfile: Dockerfile.strata
+                restart: unless-stopped
+                network_mode: host
+                init: true
+                volumes:
+                  - supervisor-state:/state
+                  - /data/models:/models:ro
+                environment:
+                  ADMIN_PORT: "8000"
+
+            # Also add to your top-level `volumes:` section:
+            #   supervisor-state:
+
+            """.Replace("\r\n", "\n"), text);
+    }
+
+    [Fact]
+    public void Strata_Intel_AddsPassthrough_ButNoBaseImageOverrideOrVllmOnlySettings()
+    {
+        var text = ComposeSnippet.Generate(Req(SourceType.Strata, GpuVendor.Intel));
+        Assert.Contains("dockerfile: Dockerfile.strata", text);
+        Assert.Contains("- /dev/dri", text);
+        Assert.DoesNotContain("# BASE_IMAGE:", text);
+        Assert.DoesNotContain("BASE_IMAGE:", text);
+        Assert.DoesNotContain("ipc: host", text);
+        Assert.DoesNotContain("privileged", text);
+    }
 }

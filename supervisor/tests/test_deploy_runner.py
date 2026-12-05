@@ -11,6 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from supervisor.deploy_runner import DeployInProgressError, DeployRunner, NotServingError
+from supervisor.gpu_backend import GENERIC_INFO
 from supervisor.log_store import DeploymentArchive
 from supervisor.process_manager import ProcessManager
 from supervisor.state import StateStore
@@ -536,5 +537,299 @@ def test_version_fetch_backoff_resets_for_a_new_child(tmp_path, monkeypatch):
         run(runner.deploy_and_wait(llamacpp_argv(free_port(), "b"), deployment_id="d2", health_timeout=15))
         runner.engine_info
         assert len(calls) == 2  # the new pid is probed immediately, not held back by the old child's backoff
+    finally:
+        pm.stop()
+
+
+def test_llamacpp_exit_after_ready_is_crashed_not_failed(tmp_path):
+    """Defense-in-depth companion to test_exit_after_ready_is_crashed_not_failed (vLLM): crash
+    detection and its debounce (_engine_is_alive/_watch_for_crash) have no engine-specific
+    branching for anything but Strata, so this exercises the exact same code path llama.cpp
+    actually runs through, confirming the shared logic (and its 2026-12-04 debounce fix) isn't
+    accidentally Strata- or vLLM-only."""
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="llamacpp")
+    port = free_port()
+
+    async def scenario():
+        argv = llamacpp_argv(port, "model-a") + ["--fake-exit-after", "2"]
+        ok = await runner.deploy_and_wait(argv, deployment_id="d1", health_timeout=10)
+        assert ok is True
+        assert runner.state == "ready"
+
+        for _ in range(100):
+            if runner.state == "crashed":
+                return
+            await asyncio.sleep(0.2)
+        raise AssertionError("never observed a crashed transition")
+
+    try:
+        run(scenario())
+
+        states = [e.state for e in runner.events_for("d1")]
+        assert states[-3:] == ["ready", "smoke", "crashed"]
+        report = runner.events_for("d1")[-1].detail
+        assert report["exit_code"] is not None
+
+        store = StateStore(tmp_path / "state.json")
+        assert store.load().last_run_outcome == "crashed"
+    finally:
+        pm.stop()
+
+
+# --- S4: engine-aware deploys (Strata, hosted) ---
+
+FAKE_STRATA = str(Path(__file__).parent.parent.parent / "tests" / "fake-strata" / "fake_strata.py")
+
+
+def strata_argv(
+    port: int, model: str, initial_state: str = "idle", exit_after_serving: float | None = None,
+) -> list[str]:
+    # No --alias/--served-model-name token on purpose (S1/S4.3): Strata doesn't take one.
+    argv = [sys.executable, FAKE_STRATA, "--port", str(port), "--model", model, "--initial-state", initial_state]
+    if exit_after_serving is not None:
+        argv += ["--exit-after-serving", str(exit_after_serving)]
+    return argv
+
+
+def test_strata_deploy_resolves_its_served_name_from_the_engine_not_argv(tmp_path):
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+    try:
+        ok = run(runner.deploy_and_wait(strata_argv(free_port(), "qwen-fake"), deployment_id="d1", health_timeout=15))
+        assert ok is True
+        states = [e.state for e in runner.events_for("d1")]
+        assert "warming_up" not in states and "loading" not in states  # S4.5: nothing to report but starting
+        assert states[0] == "starting" and states[-2:] == ["ready", "smoke"]
+        assert runner.state == "ready"
+        assert runner.last_smoke_ok is True  # the fake only answers OK when the model name matches
+    finally:
+        pm.stop()
+
+
+def test_strata_startup_tracker_never_invents_a_stage(tmp_path):
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+    try:
+        run(runner.deploy_and_wait(strata_argv(free_port(), "m"), deployment_id="d1", health_timeout=15))
+        states = [e.state for e in runner.events_for("d1")]
+        assert states == ["starting", "waiting_health", "ready", "smoke"]
+    finally:
+        pm.stop()
+
+
+def test_strata_version_is_read_from_props_build_info(tmp_path):
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+    try:
+        run(runner.deploy_and_wait(strata_argv(free_port(), "m"), deployment_id="d1", health_timeout=15))
+        assert runner.engine_info["version"] == "Strata FAKE-0.0.0"
+    finally:
+        pm.stop()
+
+
+def test_strata_deploy_that_stays_parked_ends_unloaded_not_failed(tmp_path):
+    """S4.6: a Strata server that answers /health 200 the whole time, with its model
+    deliberately parked, is not a deploy failure -- it must end "unloaded", distinct from
+    "failed", and the child must be left running (it is healthy, just not generating)."""
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+    try:
+        ok = run(runner.deploy_and_wait(
+            strata_argv(free_port(), "m", initial_state="unloaded"), deployment_id="d1", health_timeout=3,
+        ))
+        assert ok is True
+        assert runner.state == "unloaded"
+        states = [e.state for e in runner.events_for("d1")]
+        assert "failed" not in states
+        assert "ready" not in states
+        assert states[-1] == "unloaded"
+        assert pm.is_running()  # never killed -- it's healthy, just parked
+
+        store = StateStore(tmp_path / "state.json")
+        assert store.load().last_run_outcome == "unloaded"
+    finally:
+        pm.stop()
+
+
+def test_strata_not_yet_loaded_child_never_becomes_ready(tmp_path):
+    # Same scenario, phrased the other way round, matching the plan's own exit wording.
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+    try:
+        run(runner.deploy_and_wait(
+            strata_argv(free_port(), "m", initial_state="unloaded"), deployment_id="d1", health_timeout=3,
+        ))
+        assert runner.state != "ready"
+        assert runner.last_smoke_ok is None  # never smoke-tested a model that was never loaded
+    finally:
+        pm.stop()
+
+
+def test_strata_on_demand_smoke_test_resolves_the_name_from_props(tmp_path):
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+    try:
+        run(runner.deploy_and_wait(strata_argv(free_port(), "qwen-fake"), deployment_id="d1", health_timeout=15))
+        result = run(runner.run_smoke_test_now())
+        assert result.ok is True
+    finally:
+        pm.stop()
+
+
+def test_strata_launcher_exiting_after_ready_is_not_crashed(tmp_path):
+    """Process-lifecycle fix (S4): `strata launch --no-tui` legitimately exits once the
+    real engine it started is up and serving (confirmed live on tes.home, 2026-12-03) --
+    the engine keeps running, reparented to us, in the SAME process group. Before this
+    fix, ProcessManager.is_running() (the launcher's own Popen handle) going False was
+    read as a crash. It must not be: the deploy stays "ready", not "crashed", smoke
+    tests and Restart must still work, and Stop must still actually reach the detached
+    engine (not skip it because the launcher looked already-gone)."""
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+    port = free_port()
+
+    async def scenario():
+        ok = await runner.deploy_and_wait(
+            strata_argv(port, "qwen-fake", exit_after_serving=0.5), deployment_id="d1", health_timeout=15,
+        )
+        assert ok is True
+        assert runner.state == "ready"
+
+        # Give the launcher time to actually exit (0.5s after its health check
+        # passed) -- its own Popen handle should now be gone...
+        for _ in range(50):
+            if not pm.is_running():
+                break
+            await asyncio.sleep(0.1)
+        assert not pm.is_running(), "the launcher should have exited by now"
+
+        # ...but the deploy must NOT have been marked crashed, and the group
+        # (the detached engine it left running) must still read as alive.
+        await asyncio.sleep(1.0)  # past _watch_for_crash's poll interval
+        assert runner.state == "ready"
+        assert pm.is_group_alive()
+
+        # Smoke test and Restart must still work against the live, detached engine.
+        smoke = await runner.run_smoke_test_now()
+        assert smoke.ok is True
+        runner.restart(deployment_id="d2")
+        for _ in range(50):
+            if runner.state == "ready" and runner.current_deployment_id is None:
+                break
+            await asyncio.sleep(0.1)
+        assert runner.state == "ready"
+
+    try:
+        run(scenario())
+        states = [e.state for e in runner.events_for("d1")]
+        assert "crashed" not in states
+    finally:
+        pm.stop()
+        # Stop must have reached the detached engine too, not just a launcher
+        # that was already gone -- the group should be fully dead now.
+        assert not pm.is_group_alive()
+
+
+def test_strata_is_serving_false_when_status_reports_nothing_running(tmp_path, monkeypatch):
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+
+    class FakeResult:
+        stdout = "Nothing from `strata launch` is running.\n"
+
+    monkeypatch.setattr("supervisor.deploy_runner.subprocess.run", lambda *a, **k: FakeResult())
+    assert runner._strata_is_serving() is False
+
+
+def test_strata_is_serving_true_when_status_reports_something_running(tmp_path, monkeypatch):
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+
+    class FakeResult:
+        stdout = "iq3_xxs-128k on :8085\n"
+
+    monkeypatch.setattr("supervisor.deploy_runner.subprocess.run", lambda *a, **k: FakeResult())
+    assert runner._strata_is_serving() is True
+
+
+def test_strata_is_serving_fails_closed_when_strata_cli_is_unavailable(tmp_path, monkeypatch):
+    # The real `strata` binary only exists inside the Strata container, never in a plain
+    # test/dev environment -- FileNotFoundError here must read as "not serving", not "serving".
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+
+    def raise_not_found(*a, **k):
+        raise FileNotFoundError("strata")
+
+    monkeypatch.setattr("supervisor.deploy_runner.subprocess.run", raise_not_found)
+    assert runner._strata_is_serving() is False
+
+
+def test_stop_strata_daemon_invokes_strata_launch_stop(tmp_path, monkeypatch):
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+
+    calls = []
+    monkeypatch.setattr(
+        "supervisor.deploy_runner.subprocess.run",
+        lambda argv, **k: calls.append(argv),
+    )
+    runner._stop_strata_daemon()
+    assert calls == [["strata", "launch", "--stop", "--no-tui"]]
+
+
+def test_stop_strata_daemon_swallows_a_missing_strata_cli(tmp_path, monkeypatch):
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+
+    def raise_not_found(*a, **k):
+        raise FileNotFoundError("strata")
+
+    monkeypatch.setattr("supervisor.deploy_runner.subprocess.run", raise_not_found)
+    runner._stop_strata_daemon()  # must not raise
+
+
+def test_strata_crash_watch_does_not_flag_a_detached_still_serving_daemon_as_crashed(tmp_path, monkeypatch):
+    """The real reported bug (2026-12-04): once the Strata launcher legitimately exits (handing
+    off to its fully-detached daemon), is_group_alive() alone reads False even though the engine
+    is still serving -- the crash watcher must fall back to _strata_is_serving() before calling
+    this a crash, or a genuinely-healthy deploy gets shown as "Stopped"/"Last run failed"."""
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+    monkeypatch.setattr(pm, "is_group_alive", lambda: False)
+    monkeypatch.setattr(runner, "_strata_is_serving", lambda: True)
+    assert runner._engine_is_alive() is True
+
+
+def test_strata_stop_reaches_a_detached_daemon_even_once_the_launcher_has_exited(tmp_path, monkeypatch):
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+    monkeypatch.setattr(pm, "is_group_alive", lambda: False)
+    monkeypatch.setattr(runner, "_strata_is_serving", lambda: True)
+    monkeypatch.setattr(runner._gpu_backend, "query", lambda: GENERIC_INFO)
+    stop_calls = []
+    monkeypatch.setattr(runner, "_stop_strata_daemon", lambda: stop_calls.append(True))
+    result = run(runner.stop())
+    assert stop_calls == [True]
+    assert result["state"] == "idle"
+
+
+def test_strata_redeploy_with_a_still_serving_daemon_stops_it_and_shows_the_real_events(tmp_path, monkeypatch):
+    """The core of the live fix (2026-12-03): once a Strata daemon is actually still up
+    (confirmed by _strata_is_serving), a redeploy must show real "stopping"/"releasing_gpu"
+    events and must call _stop_strata_daemon -- the whole reason a VRAM unload/reload never
+    appeared in the UI was that neither ever happened for Strata before this fix."""
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+    monkeypatch.setattr(runner, "_strata_is_serving", lambda: True)
+    stop_calls = []
+    monkeypatch.setattr(runner, "_stop_strata_daemon", lambda: stop_calls.append(True))
+    try:
+        ok = run(runner.deploy_and_wait(strata_argv(free_port(), "m"), deployment_id="d1", health_timeout=15))
+        assert ok is True
+        states = [e.state for e in runner.events_for("d1")]
+        assert states == ["stopping", "releasing_gpu", "starting", "waiting_health", "ready", "smoke"]
+        assert stop_calls == [True]
     finally:
         pm.stop()

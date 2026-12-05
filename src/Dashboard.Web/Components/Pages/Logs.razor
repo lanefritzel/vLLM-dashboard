@@ -5,11 +5,13 @@
 @using Dashboard.Core.Abstractions
 @using Dashboard.Core.Models
 @using Dashboard.Infrastructure.Persistence.V2
+@using Dashboard.Web.Components.Shared
 @inject IServerService Servers
 @inject IInstanceService Instances
 @inject IDeploymentService Deployments
 @inject ISupervisorClient SupervisorClient
 @inject NavigationManager Nav
+@inject IJSRuntime JS
 
 <PageTitle>Logs — vLLM Dashboard</PageTitle>
 
@@ -53,11 +55,38 @@ else
     protected override async Task OnInitializedAsync()
     {
         _servers = (await Servers.ListAsync()).ToList();
-        if (_servers.Count > 0)
-        {
-            var instances = await Instances.ListByServerAsync(_servers[0].Id);
-            _instance = instances.FirstOrDefault();
-        }
+        await LoadInstanceForServerAsync(_servers.Count > 0 ? _servers[0].Id : 0);
+    }
+
+    /// <summary>This page has no server dropdown of its own, but it still must not always
+    /// default to the first server (same uniform fix as Overview/Models &amp; Recipes/Playground):
+    /// once JS is available, pick up whichever server was last selected elsewhere in the app --
+    /// see SelectedServerStorage's own doc comment for why this is a shared app-wide slot, not a
+    /// separate memory per page.</summary>
+    private bool _restoredSelectedServer;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || _restoredSelectedServer) return;
+        _restoredSelectedServer = true;
+        var id = await SelectedServerStorage.TryReadAsync(JS);
+        if (id is null || !_servers.Any(s => s.Id == id))
+            return;
+        await LoadInstanceForServerAsync(id.Value);
+        StateHasChanged();
+    }
+
+    private async Task LoadInstanceForServerAsync(int serverId)
+    {
+        _pollCts?.Cancel();
+        _pollCts = null;
+        _instance = null;
+        _activeDeploymentId = null;
+        _lines.Clear();
+
+        if (serverId == 0) return;
+        var instances = await Instances.ListByServerAsync(serverId);
+        _instance = instances.FirstOrDefault();
         if (_instance is not null)
         {
             _pollCts = new CancellationTokenSource();

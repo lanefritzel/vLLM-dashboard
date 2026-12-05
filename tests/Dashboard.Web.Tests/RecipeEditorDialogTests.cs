@@ -141,6 +141,153 @@ public class RecipeEditorDialogTests : BunitContext
         Assert.Contains("must be greater than 0 and at most 1", cut.Markup);
     }
 
+    /// <summary>S1.8: Strata's served name is a config alias and its context length comes from
+    /// the model pack -- neither is an argv flag, so the editor must never print one for it
+    /// (the trap the doc calls out: the no-dials branch used to fall through to vLLM's tokens).</summary>
+    [Fact]
+    public void Strata_ShowsNoArgvTokenAnywhereInTheForm()
+    {
+        var cut = RenderEditor(SourceType.Strata);
+        foreach (var flag in new[] { "--max-model-len", "--served-model-name", "--alias", "--ctx-size" })
+            Assert.DoesNotContain(flag, cut.Markup);
+    }
+
+    [Fact]
+    public void Strata_HidesTheVllmSizingBlock_AndShowsAReasonBearingCalloutInstead()
+    {
+        var cut = RenderEditor(SourceType.Strata);
+        Assert.Empty(cut.FindAll("#rc-max-len"));
+        Assert.DoesNotContain("Sizing", cut.Markup);
+        Assert.Contains("No served name or context size here", cut.Markup);
+    }
+
+    [Fact]
+    public void Strata_StillShowsTheSharedIdentityFields()
+    {
+        var cut = RenderEditor(SourceType.Strata);
+        foreach (var id in new[] { "rc-name", "rc-description", "rc-served-name" })
+            Assert.NotEmpty(cut.FindAll("#" + id));
+    }
+
+    private static readonly string[] StrataDialIds =
+    [
+        "rc-strata-alias", "rc-strata-temp", "rc-strata-topp", "rc-strata-topk", "rc-strata-minp",
+        "rc-strata-budget", "rc-strata-thinking", "rc-strata-effort", "rc-strata-idle", "rc-strata-silence", "rc-strata-vram",
+        "rc-strata-context", "rc-strata-drafting", "rc-strata-mtp",
+    ];
+
+    [Fact]
+    public void Strata_ShowsItsOwnThirteenDials()
+    {
+        var cut = RenderEditor(SourceType.Strata);
+        foreach (var id in StrataDialIds)
+            Assert.NotEmpty(cut.FindAll("#" + id));
+        Assert.Contains("Fit max tokens", cut.Markup);
+        Assert.Contains("MTP", cut.Markup);
+        Assert.Contains("Lazy load", cut.Markup);
+    }
+
+    /// <summary>S4.2: Context/Drafting replace the Extra-Args workaround the owner was using
+    /// (confirmed live: a real recipe had drafting=auto/mtp=off set via Extra Args before
+    /// these dials existed) -- round-trips through the form into the saved draft.</summary>
+    [Fact]
+    public async Task Strata_ContextAndDrafting_RoundTripThroughSave()
+    {
+        var cut = RenderEditor(SourceType.Strata);
+
+        cut.Find("#rc-strata-context").Input("128k");
+        cut.Find("#rc-strata-drafting").Change("auto");
+        await cut.InvokeAsync(() => cut.Find("form").Submit());
+
+        Assert.Equal("128k", _saved.Single().Context);
+        Assert.Equal("auto", _saved.Single().Drafting);
+    }
+
+    /// <summary>Only two of the five Drafting choices actually read the MTP fallback dial --
+    /// disabling them when it's explicitly off is the UI making that dependency impossible to
+    /// miss, rather than silently accepting a contradictory combination at save time.</summary>
+    [Fact]
+    public void Strata_MtpExplicitlyOff_DisablesTheDraftingOptionsThatDependOnIt()
+    {
+        var cut = RenderEditor(SourceType.Strata);
+        cut.Find("#rc-strata-mtp").Change("off");
+
+        var options = cut.Find("#rc-strata-drafting").Children.ToDictionary(o => o.GetAttribute("value") ?? "");
+        Assert.NotNull(options["auto"].GetAttribute("disabled"));
+        Assert.NotNull(options["mtp"].GetAttribute("disabled"));
+        Assert.Null(options["dflash2"].GetAttribute("disabled"));
+        Assert.Null(options["dfly"].GetAttribute("disabled"));
+        Assert.Null(options["off"].GetAttribute("disabled"));
+    }
+
+    [Fact]
+    public void Strata_MtpEngineDefaultOrOn_LeavesEveryDraftingOptionEnabled()
+    {
+        var cut = RenderEditor(SourceType.Strata);
+
+        var options = cut.Find("#rc-strata-drafting").Children;
+        Assert.All(options, o => Assert.Null(o.GetAttribute("disabled")));
+
+        cut.Find("#rc-strata-mtp").Change("on");
+        Assert.All(cut.Find("#rc-strata-drafting").Children, o => Assert.Null(o.GetAttribute("disabled")));
+    }
+
+    /// <summary>Switching MTP off after Drafting was already set to "auto"/"mtp" would otherwise
+    /// save a contradiction the disabled options above already warn against -- this is the
+    /// save-time half of that same guarantee.</summary>
+    [Fact]
+    public async Task Strata_TurningMtpOff_ClearsAContradictoryDraftingChoice_BackToEngineDefault()
+    {
+        var cut = RenderEditor(SourceType.Strata);
+        cut.Find("#rc-strata-drafting").Change("auto");
+
+        cut.Find("#rc-strata-mtp").Change("off");
+        await cut.InvokeAsync(() => cut.Find("form").Submit());
+
+        Assert.Null(_saved.Single().Drafting);
+        Assert.False(_saved.Single().Mtp);
+    }
+
+    [Fact]
+    public void Vllm_NeverShowsTheStrataDials()
+    {
+        var cut = RenderEditor(SourceType.Vllm);
+        foreach (var id in StrataDialIds)
+            Assert.Empty(cut.FindAll("#" + id));
+    }
+
+    [Fact]
+    public void LlamaCpp_NeverShowsTheStrataDials()
+    {
+        var cut = RenderEditor(SourceType.LlamaCpp);
+        foreach (var id in StrataDialIds)
+            Assert.Empty(cut.FindAll("#" + id));
+    }
+
+    [Fact]
+    public void Strata_DialsPrefillFromTheRecipe_AndRoundTripThroughSave()
+    {
+        var recipe = new Recipe
+        {
+            Id = 4, ServerId = 1, Name = "r", ServedModelName = "main", MaxModelLen = 4096,
+            ModelAlias = "lab", Temperature = 0.7, IdleUnloadSeconds = 300, LazyLoad = true,
+        };
+        var cut = RenderEditor(SourceType.Strata, recipe);
+
+        Assert.Equal("lab", cut.Find("#rc-strata-alias").GetAttribute("value"));
+        Assert.Equal("0.7", cut.Find("#rc-strata-temp").GetAttribute("value"));
+        Assert.Equal("300", cut.Find("#rc-strata-idle").GetAttribute("value"));
+
+        cut.Find("#rc-strata-alias").Input("renamed-alias");
+        cut.Find("form#recipe-form").Submit();
+
+        var saved = Assert.Single(_saved);
+        Assert.Equal("renamed-alias", saved.ModelAlias);
+        Assert.Equal(0.7, saved.Temperature);
+        Assert.Equal(300, saved.IdleUnloadSeconds);
+        Assert.True(saved.LazyLoad);
+    }
+
     [Fact]
     public void SavingALlamaCppRecipe_LeavesTheHiddenVllmValuesUntouched()
     {

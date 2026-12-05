@@ -1,3 +1,14 @@
+# Full stack: this dashboard plus its own supervisor-managed backend(s).
+# Paths, ports, and image tags below are generic placeholders -- treat this
+# as a reference to adapt to your own host, not a drop-in file.
+#
+# dashboard, supervisor, and supervisor-strata all use network_mode: host.
+# This is required, not a style choice: each supervisor's admin API only
+# ever binds to 127.0.0.1, and that only means "this host's real loopback"
+# if dashboard shares that same network namespace -- reaching it instead
+# through a bridge network's NAT'd gateway alias gets a connection reset,
+# not just a slow timeout (confirmed directly). See
+# deploy/docker-compose.p16a-test.yml for the test rig this mirrors.
 services:
   postgres:
     image: postgres:16
@@ -25,8 +36,13 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    # See the file-level comment: required so 127.0.0.1 here is the same
+    # loopback each supervisor's admin API binds to. Compose rejects a
+    # `ports:` list together with network_mode: host -- Kestrel's own
+    # 8080/8445 (baked into the image) are reachable directly instead.
+    network_mode: host
     environment:
-      ConnectionStrings__DefaultConnection: "Host=postgres;Port=5432;Database=dashboard;Username=dashboard;Password=dashboard"
+      ConnectionStrings__DefaultConnection: "Host=127.0.0.1;Port=5432;Database=dashboard;Username=dashboard;Password=dashboard"
       ASPNETCORE_ENVIRONMENT: Production
       DATAPROTECTION_KEYS_DIR: /data/dataprotection
       # Only needed for a source you want to hot-swap models on, e.g. tcp://<servername-or-ip>:2375
@@ -37,15 +53,12 @@ services:
       Kestrel__Endpoints__Https__Url: "https://+:8445"
       Kestrel__Endpoints__Https__Certificate__Path: /certs/gpu-host.lan.pem
       Kestrel__Endpoints__Https__Certificate__KeyPath: /certs/gpu-host.lan.key
-      # Mount the same host directory below as the supervisor's own
-      # MODELS_ROOT (same path on both sides) to let the Servers/Add-model
+      # Mount the same host directory as the vLLM/llama.cpp supervisor's own
+      # MODELS_ROOT below (same path on both sides) to let the Servers/Add-model
       # folder picker browse real paths. Omit both this var and the volume
       # below to fall back to a plain text field -- IFilesystemBrowser
       # degrades gracefully when nothing is mounted at MODELS_BROWSE_ROOT.
       MODELS_BROWSE_ROOT: /models
-    ports:
-      - "8080:8080"
-      - "8445:8445"
     volumes:
       - dataprotection:/data
       # Host directory holding the cert/key issued by your home CA.
@@ -53,6 +66,75 @@ services:
       # Host models root, read-only -- must match the supervisor's own mount.
       # - /path/to/your/models:/models:ro
 
+  # vLLM/llama.cpp supervisor: launches and manages whichever of the two
+  # engines a given Instance's recipe asks for, and holds the GPU exclusively
+  # while a model is loaded. Register this as a Server in the dashboard
+  # pointing at its admin port.
+  supervisor:
+    build:
+      context: ../supervisor
+      dockerfile: Dockerfile
+      # Uncomment and pin to match your host's actual driver/base image if
+      # the Dockerfile's own default (see its ARG BASE_IMAGE) doesn't:
+      # args:
+      #   BASE_IMAGE: intel/llm-scaler-vllm:0.21.0-b3
+    restart: "no"
+    network_mode: host
+    devices:
+      - /dev/dri
+    volumes:
+      - /dev/dri/by-path:/dev/dri/by-path
+      - supervisor-state:/state
+      # Models root, not a single per-model mount -- the supervisor resolves
+      # MODELS_ROOT + the recipe's own relative path at deploy time. Must be
+      # the same host path as dashboard's MODELS_BROWSE_ROOT mount above.
+      - /path/to/your/models:/models:ro
+    ipc: host
+    privileged: true
+    init: true
+    environment:
+      ADMIN_PORT: "18001"
+      DASHBOARD_EVENT_URL: "http://127.0.0.1:8080/internal/supervisor-events"
+      VLLM_ALLOW_LONG_MAX_MODEL_LEN: "1"
+      VLLM_WORKER_MULTIPROC_METHOD: "spawn"
+
+  # Strata's own supervisor -- a separate container, image, and dashboard
+  # Server row (its own ModelsDir) from the vLLM/llama.cpp supervisor above,
+  # never a second Instance on that same Server. Strata's weights are its
+  # own quantized format, not plain HF-format, so they don't share a models
+  # root with `supervisor` above either -- give it its own host path.
+  # Only uncomment/bring this up if you're actually running Strata: on a
+  # single-GPU host it and `supervisor` above hold the same device, so bring
+  # up only one of the two at a time unless you have a second GPU for it.
+  supervisor-strata:
+    build:
+      context: ../supervisor
+      dockerfile: Dockerfile.strata
+      # Uncomment to pin a different Strata build than the Dockerfile's own
+      # default (see its ARG BASE_IMAGE):
+      # args:
+      #   BASE_IMAGE: ghcr.io/niko1221/strata:0.2.17-sycl
+    restart: "no"
+    network_mode: host
+    devices:
+      - /dev/dri
+    volumes:
+      - /dev/dri/by-path:/dev/dri/by-path
+      - supervisor-strata-state:/state
+      - /path/to/your/strata-models:/models:ro
+    init: true
+    environment:
+      ADMIN_PORT: "18002"
+      DASHBOARD_EVENT_URL: "http://127.0.0.1:8080/internal/supervisor-events"
+      # Strata's baked-in healthcheck.sh probes http://127.0.0.1:${PORT:-8080}/v1/models --
+      # must match whatever Port you configure for this instance on the
+      # Servers page, or the container shows Docker-level "unhealthy" even
+      # while the supervisor's own /admin/status is healthy (confirmed
+      # directly against a real deploy).
+      PORT: "8085"
+
 volumes:
   pgdata:
   dataprotection:
+  supervisor-state:
+  supervisor-strata-state:

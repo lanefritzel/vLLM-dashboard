@@ -69,16 +69,17 @@ public static class ComposeSnippet
             throw new NotSupportedException($"No supervisor image exists for engine '{r.Engine}'.");
 
         var vllm = r.Engine == SourceType.Vllm;
+        var strata = r.Engine == SourceType.Strata;
         var stateVolume = r.ServiceName + "-state";
         var lines = new List<string>
         {
             $"  {r.ServiceName}:",
             "    build:",
             $"      context: {r.BuildContext}",
-            $"      dockerfile: {(vllm ? "Dockerfile" : "Dockerfile.llamacpp")}",
+            $"      dockerfile: {(vllm ? "Dockerfile" : strata ? "Dockerfile.strata" : "Dockerfile.llamacpp")}",
         };
 
-        AppendBuildArgs(lines, r, vllm);
+        AppendBuildArgs(lines, r, r.Engine);
 
         if (r.ContainerName is { Length: > 0 })
             lines.Add($"    container_name: {r.ContainerName}");
@@ -129,14 +130,20 @@ public static class ComposeSnippet
         return string.Join("\n", lines) + "\n";
     }
 
-    private static void AppendBuildArgs(List<string> lines, ComposeSnippetRequest r, bool vllm)
+    private static void AppendBuildArgs(List<string> lines, ComposeSnippetRequest r, SourceType engine)
     {
-        if (vllm)
+        if (engine == SourceType.Vllm)
         {
             lines.Add("      args:");
             lines.Add(r.Gpu == GpuVendor.Intel
                 ? $"        BASE_IMAGE: {IntelVllmBaseImage}"
                 : "        BASE_IMAGE: vllm/vllm-openai:<pin-a-tag>");
+        }
+        else if (engine == SourceType.Strata)
+        {
+            // Dockerfile.strata's own ARG BASE_IMAGE default already points at the one
+            // confirmed Strata image (S4.1, Intel/SYCL) -- no override needed. Nvidia Strata
+            // has no confirmed image either (S0.1), so there is nothing to pin for it yet.
         }
         else if (r.Gpu == GpuVendor.Nvidia)
         {

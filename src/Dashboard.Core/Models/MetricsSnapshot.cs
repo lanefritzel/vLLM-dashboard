@@ -35,8 +35,14 @@ public sealed record MetricsSnapshot
 
     public string? ModelName { get; init; }
 
-    // Ollama-only fields (scaffold).
+    // Ollama scaffold fields, reused as-is by Strata (S2.8) for its /v1/status and /props
+    // reads -- not new fields added for Strata; MetricsSnapshot stays engine-neutral (S2.7).
     public IReadOnlyList<string>? LoadedModels { get; init; }
     public long? TotalVramBytes { get; init; }
     public int? CatalogCount { get; init; }
+
+    // Live/instantaneous values (not derived from a counter delta) -- null for an engine
+    // that doesn't report one. See PrometheusParser.TryApply's note on strata:live_tok_s.
+    public double? LiveTokensPerSec { get; init; }
+    public string? LiveState { get; init; }
 }

@@ -14,10 +14,12 @@
 # Usage (run from this directory on gpu-host.lan):
 #   docker compose -f docker-compose.p16a-test.yml up -d --build postgres dashboard
 #   docker compose -f docker-compose.p16a-test.yml up -d --build supervisor
+#   docker compose -f docker-compose.p16a-test.yml up -d --build supervisor-strata
 #
 # The live stack must be stopped before bringing up `supervisor` -- it holds
 # the GPU (network_mode: host, /dev/dri) and only one vLLM process fits at a
-# time on this hardware.
+# time on this hardware. `supervisor-strata` shares that same GPU -- bring up
+# only one of `supervisor` / `supervisor-strata` at a time, never both.
 
 services:
   postgres:
@@ -127,6 +129,34 @@ services:
       VLLM_ALLOW_LONG_MAX_MODEL_LEN: "1"
       VLLM_WORKER_MULTIPROC_METHOD: "spawn"
 
+  # S4 hand run: Strata's own supervisor container, registered as a SEPARATE
+  # dashboard Server row (its own ModelsDir) rather than sharing the vLLM
+  # supervisor's -- Strata's weights live on a different drive
+  # (/media/nvme/models/strata), not under /home/user/hf-models above.
+  # Same shared Arc GPU as the `supervisor` service above -- bring up only
+  # one of the two containers at a time, same rule as the file's own header.
+  supervisor-strata:
+    build:
+      context: ../supervisor
+      dockerfile: Dockerfile.strata
+    restart: "no"
+    network_mode: host
+    devices:
+      - /dev/dri
+    volumes:
+      - /dev/dri/by-path:/dev/dri/by-path
+      - p16a-state-strata:/state
+      - /media/nvme/models/strata:/models:ro
+    init: true
+    environment:
+      ADMIN_PORT: "18002"
+      DASHBOARD_EVENT_URL: "http://127.0.0.1:18080/internal/supervisor-events"
+      # Strata's baked-in healthcheck.sh probes http://127.0.0.1:${PORT:-8080}/v1/models --
+      # must match this instance's configured Port (Servers page) or the container shows
+      # Docker-level "unhealthy" even while the supervisor's own /admin/status is healthy,
+      # confirmed live (2026-12-04) against a real deploy on port 8085.
+      PORT: "8085"
+
 networks:
   p16a-net:
     driver: bridge
@@ -135,3 +165,4 @@ volumes:
   p16a-pgdata:
   p16a-dataprotection:
   p16a-state:
+  p16a-state-strata:

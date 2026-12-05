@@ -219,6 +219,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
             entity.Property(m => m.SourceType).HasMaxLength(20).IsRequired();
             entity.Property(m => m.Path).IsRequired();
             entity.Property(m => m.LoadFormat).IsRequired();
+            entity.Property(m => m.StrataQuant).HasMaxLength(100);
             entity.Property(m => m.Config).HasColumnType("jsonb");
             entity.Property(m => m.Status).HasMaxLength(20).IsRequired();
             entity.Property(m => m.CreatedAt).HasDefaultValueSql("now()");
@@ -244,6 +245,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
             entity.Property(r => r.Dtype).IsRequired();
             entity.Property(r => r.ExtraArgs).HasColumnType("jsonb");
             entity.Property(r => r.ExtraEnv).HasColumnType("jsonb");
+            entity.Property(r => r.ModelAlias).HasMaxLength(200);
+            entity.Property(r => r.AnthropicThinking).HasMaxLength(50);
+            entity.Property(r => r.EffortPosition).HasMaxLength(50);
             entity.Property(r => r.CreatedAt).HasDefaultValueSql("now()");
             entity.HasIndex(r => new { r.ServerId, r.Name }).IsUnique();
             entity.HasOne(r => r.Server)

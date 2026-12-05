@@ -239,13 +239,15 @@ public sealed class RecipeService : IRecipeService
     };
 
     /// <summary>Which engine's rules apply to a recipe when the caller doesn't say. Recipes belong to
-    /// a server, not an instance, so this looks at the server's instances: llama.cpp only when every
-    /// instance there is llama.cpp. A server with no instances, any vLLM instance, or a mix gets the
-    /// vLLM rules (the stricter set -- the recipe could be deployed to a vLLM instance); a swap
-    /// re-checks against its own instance's engine regardless.</summary>
+    /// a server, not an instance, so this looks at the server's instances: llama.cpp or Strata only
+    /// when every instance there is that engine. A server with no instances, any vLLM instance, or a
+    /// mix gets the vLLM rules (the stricter set -- the recipe could be deployed to a vLLM instance);
+    /// a swap re-checks against its own instance's engine regardless.</summary>
     private static async Task<SourceType> ResolveEngineAsync(AppDbContext db, int serverId, CancellationToken ct)
     {
         var engines = await db.InstancesV2.Where(i => i.ServerId == serverId).Select(i => i.Engine).Distinct().ToListAsync(ct);
+        if (engines.Count > 0 && engines.All(e => e == SourceType.Strata.ToStorage()))
+            return SourceType.Strata;
         return engines.Count > 0 && engines.All(e => e == SourceType.LlamaCpp.ToStorage()) ? SourceType.LlamaCpp : SourceType.Vllm;
     }
 

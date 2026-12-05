@@ -26,8 +26,18 @@ public static class StatusPresentation
 
         ["stopping"] = new("Stopping", "warn", null, true),
 
+        // S3.2: an attached instance (Strata today) is served by its own process --
+        // "attached" is a steady state, not a transition, so it gets no spinner.
+        ["attached"] = new("Attached", "info", null, false),
+
         ["idle"] = new("Idle", "muted", null, false),
         ["stopped"] = new("Stopped", "muted", null, false),
+        // S3.3: Strata's own live-state readout (unloaded/idle/reading/generating -- idle is
+        // already mapped above). "unloaded" is a steady state (the model just isn't resident),
+        // not a failure, so it reads muted like idle/stopped, never danger/"down".
+        ["unloaded"] = new("Unloaded", "muted", null, false),
+        ["reading"] = new("Reading prompt", "info", null, true),
+        ["generating"] = new("Generating", "success", null, true),
         ["disabled"] = new("Disabled", "muted", null, false),
 
         ["failed"] = new("Failed", "danger", "x-circle", false),

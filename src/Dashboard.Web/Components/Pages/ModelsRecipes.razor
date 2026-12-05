@@ -14,6 +14,7 @@
 @inject IDeploymentService Deployments
 @inject ISwapService Swap
 @inject IDialogService Dialogs
+@inject IJSRuntime JS
 
 <PageTitle>Models &amp; Recipes — vLLM Dashboard</PageTitle>
 
@@ -36,6 +37,19 @@ else
 
     <UiPanel>
         <div class="row g-3 align-items-end">
+            @if (_servers.Count > 1)
+            {
+                <div class="col-md-4">
+                    <UiField Label="Server" For="mr-server">
+                        <UiSelect Id="mr-server" Value="@_selectedServerId.ToString()" ValueChanged="OnServerValueChangedAsync">
+                            @foreach (var s in _servers)
+                            {
+                                <option value="@s.Id">@s.Label</option>
+                            }
+                        </UiSelect>
+                    </UiField>
+                </div>
+            }
             @if (_instances.Count > 1)
             {
                 <div class="col-md-4">
@@ -151,6 +165,7 @@ else
 @if (_editingModel is not null)
 {
     <EditModelDialog Model="@_editingModel"
+                      Engine="@(_selectedInstance?.EngineType ?? SourceType.Vllm)"
                       OnCancelled="@(() => _editingModel = null)"
                       OnSaved="@OnModelEditedAsync" />
 }
@@ -211,6 +226,27 @@ else
         _loading = false;
     }
 
+    private bool _restoredSelectedServer;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || _restoredSelectedServer) return;
+        _restoredSelectedServer = true;
+        var id = await SelectedServerStorage.TryReadAsync(JS);
+        if (id is null || id == _selectedServerId || !_servers.Any(s => s.Id == id))
+            return;
+        _selectedServerId = id.Value;
+        try
+        {
+            await LoadServerScopedDataAsync();
+            StateHasChanged();
+        }
+        catch (Exception ex)
+        {
+            _error = "Could not load: " + ex.Message;
+        }
+    }
+
     private async Task LoadServerScopedDataAsync()
     {
         _instances = (await Instances.ListByServerAsync(_selectedServerId)).ToList();
@@ -240,6 +276,23 @@ else
         if (int.TryParse(value, out var id))
             _selectedInstanceId = id;
         await OnInstanceChangedAsync();
+    }
+
+    private async Task OnServerValueChangedAsync(string value)
+    {
+        if (!int.TryParse(value, out var id) || id == _selectedServerId)
+            return;
+        _selectedServerId = id;
+        _error = null;
+        try
+        {
+            await LoadServerScopedDataAsync();
+            await SelectedServerStorage.SaveAsync(JS, id);
+        }
+        catch (Exception ex)
+        {
+            _error = "Could not load: " + ex.Message;
+        }
     }
 
     private string CurrentActiveServedName()

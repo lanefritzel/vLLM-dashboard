@@ -28,7 +28,7 @@ class Settings:
 class SupervisorState:
     last_argv: Optional[list[str]] = None
     last_good_argv: Optional[list[str]] = None
-    last_run_outcome: Optional[str] = None  # "healthy" | "failed" | "crashed" | None
+    last_run_outcome: Optional[str] = None  # "healthy" | "failed" | "crashed" | "stopped" | "unloaded" | None
     consecutive_failed_replays: int = 0
     settings: Settings = field(default_factory=Settings)
     # P03b: survives a restart so /admin/status can still show the last

@@ -6,6 +6,7 @@ public enum SourceType
     Ollama,
     Mock,
     LlamaCpp,
+    Strata,
 }
 
 public static class SourceTypeExtensions
@@ -16,6 +17,7 @@ public static class SourceTypeExtensions
         SourceType.Ollama => "ollama",
         SourceType.Mock => "mock",
         SourceType.LlamaCpp => "llamacpp",
+        SourceType.Strata => "strata",
         _ => "vllm",
     };
 
@@ -27,6 +29,7 @@ public static class SourceTypeExtensions
             "ollama" => SourceType.Ollama,
             "mock" => SourceType.Mock,
             "llamacpp" => SourceType.LlamaCpp,
+            "strata" => SourceType.Strata,
             _ => SourceType.Vllm,
         };
     }

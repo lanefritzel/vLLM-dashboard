@@ -859,6 +859,10 @@ namespace Dashboard.Infrastructure.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
 
+                    b.Property<string>("StrataQuant")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ServerId");
@@ -879,8 +883,15 @@ namespace Dashboard.Infrastructure.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("AnthropicThinking")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
                     b.Property<int>("BlockSize")
                         .HasColumnType("integer");
+
+                    b.Property<string>("Context")
+                        .HasColumnType("text");
 
                     b.Property<DateTime>("CreatedAt")
                         .ValueGeneratedOnAdd()
@@ -890,15 +901,25 @@ namespace Dashboard.Infrastructure.Migrations
                     b.Property<string>("Description")
                         .HasColumnType("text");
 
+                    b.Property<string>("Drafting")
+                        .HasColumnType("text");
+
                     b.Property<string>("Dtype")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<string>("EffortPosition")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
 
                     b.Property<bool>("EnableAutoToolChoice")
                         .HasColumnType("boolean");
 
                     b.Property<bool>("EnforceEager")
                         .HasColumnType("boolean");
+
+                    b.Property<int?>("EngineSilenceSeconds")
+                        .HasColumnType("integer");
 
                     b.Property<string>("ExtraArgs")
                         .IsRequired()
@@ -908,6 +929,9 @@ namespace Dashboard.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("jsonb");
 
+                    b.Property<bool?>("FitMaxTokens")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("GpuLayers")
                         .IsRequired()
                         .HasColumnType("text");
@@ -915,9 +939,15 @@ namespace Dashboard.Infrastructure.Migrations
                     b.Property<float>("GpuMemoryUtilization")
                         .HasColumnType("real");
 
+                    b.Property<int?>("IdleUnloadSeconds")
+                        .HasColumnType("integer");
+
                     b.Property<string>("KvCacheDtype")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<bool?>("LazyLoad")
+                        .HasColumnType("boolean");
 
                     b.Property<int>("MaxModelLen")
                         .HasColumnType("integer");
@@ -925,9 +955,22 @@ namespace Dashboard.Infrastructure.Migrations
                     b.Property<int>("MaxNumBatchedTokens")
                         .HasColumnType("integer");
 
+                    b.Property<double?>("MinP")
+                        .HasColumnType("double precision");
+
+                    b.Property<string>("ModelAlias")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<bool?>("Mtp")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<int?>("ReasoningBudgetTokens")
+                        .HasColumnType("integer");
 
                     b.Property<string>("ReasoningParser")
                         .HasColumnType("text");
@@ -945,8 +988,20 @@ namespace Dashboard.Infrastructure.Migrations
                     b.Property<int?>("SpeculativeTokens")
                         .HasColumnType("integer");
 
+                    b.Property<double?>("Temperature")
+                        .HasColumnType("double precision");
+
                     b.Property<string>("ToolCallParser")
                         .HasColumnType("text");
+
+                    b.Property<double?>("TopK")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("TopP")
+                        .HasColumnType("double precision");
+
+                    b.Property<int?>("VramReserveMib")
+                        .HasColumnType("integer");
 
                     b.HasKey("Id");
 

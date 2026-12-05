@@ -7,6 +7,7 @@
 @using Dashboard.Core.Models
 @using Dashboard.Core.Supervisor
 @using Dashboard.Infrastructure.Persistence.V2
+@using Dashboard.Infrastructure.Proxy
 @using Dashboard.Web.Components.Overview
 @using Dashboard.Web.Metrics
 @using Microsoft.JSInterop
@@ -27,6 +28,38 @@
 <PageTitle>Overview — vLLM Dashboard</PageTitle>
 
 <h1 class="page-title">Overview</h1>
+
+@if (_servers.Count > 1 || _instances.Count > 1)
+{
+    <div class="ui-toolbar" style="margin-bottom: var(--ui-space-3);">
+        @if (_servers.Count > 1)
+        {
+            <div style="min-width: 220px;">
+                <UiField Label="Server" For="ov-server">
+                    <UiSelect Id="ov-server" Value="@_selectedServerId.ToString()" ValueChanged="OnServerValueChangedAsync">
+                        @foreach (var s in _servers)
+                        {
+                            <option value="@s.Id">@s.Label</option>
+                        }
+                    </UiSelect>
+                </UiField>
+            </div>
+        }
+        @if (_instances.Count > 1)
+        {
+            <div style="min-width: 220px;">
+                <UiField Label="Engine Instance" For="ov-instance">
+                    <UiSelect Id="ov-instance" Value="@_selectedInstanceId.ToString()" ValueChanged="OnInstanceValueChangedAsync">
+                        @foreach (var inst in _instances)
+                        {
+                            <option value="@inst.Id">@inst.Label</option>
+                        }
+                    </UiSelect>
+                </UiField>
+            </div>
+        }
+    </div>
+}
 
 @if (_onboarding is { ShouldShow: true })
 {
@@ -106,6 +139,10 @@ else
             <Chip Static="true">Uptime @UptimeText()</Chip>
             <Chip Static="true">VRAM @VramText()</Chip>
             <Chip Static="true">@(_latestSample is null ? "—" : _latestSample.Running.ToString()) running</Chip>
+            @if (_latestSample?.LiveState is { } liveState)
+            {
+                <Chip Static="true">@LiveStateLabel(liveState)</Chip>
+            }
         </div>
 
         @if (_vramWarning is not null)
@@ -174,6 +211,10 @@ else
             <StatCard Label="Avg (30d)" Value="@MetricsFormat.Fmt(_genStats?.Avg)" Unit="tok/s" Info="Average generation throughput while actively generating, last 30 days" />
             <StatCard Label="Low (30d)" Value="@MetricsFormat.Fmt(_genStats?.Low)" Unit="tok/s" Info="Lowest generation throughput while actively generating, last 30 days" />
             <MetricsWidgetHost Definition="@KvWidget" Engine="@_instance.EngineType" Sample="@_latestSample" />
+            @foreach (var w in OtherActiveWidgets)
+            {
+                <MetricsWidgetHost Definition="@w" Engine="@_instance.EngineType" Sample="@_latestSample" />
+            }
         </div>
         <div class="ui-toolbar" style="margin-bottom: 0;">
             <UiButton Variant="link" Size="sm" OnClick="ToggleExpandChartAsync">@(_expandChart ? "Hide full chart" : "Show full chart")</UiButton>
@@ -191,9 +232,13 @@ else
     }
 
     <div style="height: var(--ui-space-4);"></div>
-    @if (EngineCapabilities.Has(_instance.EngineType, EngineCapability.NeuronMap))
+    @if (EngineCapabilities.Has(_instance.EngineType, EngineCapability.ActivationMap))
     {
         <NeuronMap Instance="@_instance" />
+    }
+    else if (EngineCapabilities.CanProbeExpertHeat(_instance.EngineType))
+    {
+        <StrataExpertMap Instance="@_instance" />
     }
 
     @if (_recentDeployments.Count > 0)
@@ -240,7 +285,11 @@ else
     private string? _error;
 
     private List<Server> _servers = new();
+    private int _selectedServerId;
+    private List<Instance> _instances = new();
+    private int _selectedInstanceId;
     private Instance? _instance;
+    private bool _restoredSelectedServer;
 
     /// <summary>The Peak/Avg/Low stat cards sit between Throughput and KV cache by page-specific
     /// design (they're generation-throughput history, not registered widgets), so those two are
@@ -248,6 +297,17 @@ else
     /// no such constraint and renders every registered widget generically (W3).</summary>
     private MetricsWidgetDefinition ThroughputWidget => WidgetCatalog.Widgets.First(w => w.Key == "throughput");
     private MetricsWidgetDefinition KvWidget => WidgetCatalog.Widgets.First(w => w.Key == "kv-cache");
+
+    /// <summary>Every other registered widget this engine can back up (anything besides the two
+    /// fixed slots above). Compact mode must render ALL of ActiveWidgets, not just those two --
+    /// EnsureChartsAsync's sparkline loop below iterates ActiveWidgets and only latches _chartKey
+    /// once every one of them actually created a canvas; a widget missing from this markup makes
+    /// chart_create fail for it forever, so _chartKey never latches, so EnsureChartsAsync's
+    /// chart_dispose_all() keeps re-running on every poll and wipes the full/expanded charts too
+    /// (confirmed 2026-12-04: this is what emptied Throughput's chart after adding a third widget
+    /// whose compact canvas this loop previously omitted).</summary>
+    private IEnumerable<MetricsWidgetDefinition> OtherActiveWidgets =>
+        ActiveWidgets.Where(w => w.Key != "throughput" && w.Key != "kv-cache");
 
     /// <summary>Only the widgets the current instance's engine can actually back up -- never create
     /// or push to a canvas for one that would just show "not available".</summary>
@@ -342,7 +402,10 @@ else
             _onboarding = await Onboarding.GetStatusAsync();
             _servers = (await Servers.ListAsync()).ToList();
             if (_servers.Count > 0)
-                await LoadInstanceScopedDataAsync(_servers[0].Id);
+            {
+                _selectedServerId = _servers[0].Id;
+                await LoadServerScopedDataAsync();
+            }
         }
         catch (Exception ex)
         {
@@ -379,6 +442,11 @@ else
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (firstRender && !_restoredSelectedServer)
+        {
+            _restoredSelectedServer = true;
+            await RestoreSelectedServerAsync();
+        }
         if (_instance is null) return;
         try
         {
@@ -407,16 +475,77 @@ else
         }
     }
 
-    private async Task LoadInstanceScopedDataAsync(int serverId)
+    private async Task LoadServerScopedDataAsync()
     {
-        var instances = await Instances.ListByServerAsync(serverId);
-        _instance = instances.FirstOrDefault();
+        _instances = (await Instances.ListByServerAsync(_selectedServerId)).ToList();
+        _selectedInstanceId = _instances.FirstOrDefault()?.Id ?? 0;
+        _models = (await Models.ListByServerAsync(_selectedServerId)).ToList();
+        _recipes = (await Recipes.ListByServerAsync(_selectedServerId)).ToList();
+        await LoadInstanceScopedDataAsync();
+    }
+
+    private async Task LoadInstanceScopedDataAsync()
+    {
+        _instance = _instances.FirstOrDefault(i => i.Id == _selectedInstanceId);
+        _latestSample = null;
+        _genStats = null;
         if (_instance is null) return;
 
-        _models = (await Models.ListByServerAsync(serverId)).ToList();
-        _recipes = (await Recipes.ListByServerAsync(serverId)).ToList();
-
         await RefreshDeploymentStateAsync();
+    }
+
+    private async Task OnServerValueChangedAsync(string value)
+    {
+        if (!int.TryParse(value, out var id) || id == _selectedServerId)
+            return;
+        _selectedServerId = id;
+        _error = null;
+        try
+        {
+            await LoadServerScopedDataAsync();
+            await Dashboard.Web.Components.Shared.SelectedServerStorage.SaveAsync(JS, id);
+        }
+        catch (Exception ex)
+        {
+            _error = "Could not load: " + ex.Message;
+        }
+    }
+
+    /// <summary>Reads back the server this browser last had selected (shared across every page
+    /// with its own server dropdown -- see SelectedServerStorage's own doc comment). Runs once,
+    /// after OnInitializedAsync has already loaded the first server's data -- a no-op (same id)
+    /// skips the reload instead of flashing data twice.</summary>
+    private async Task RestoreSelectedServerAsync()
+    {
+        var id = await Dashboard.Web.Components.Shared.SelectedServerStorage.TryReadAsync(JS);
+        if (id is null || id == _selectedServerId || !_servers.Any(s => s.Id == id))
+            return;
+        _selectedServerId = id.Value;
+        try
+        {
+            await LoadServerScopedDataAsync();
+            StateHasChanged();
+        }
+        catch (Exception ex)
+        {
+            _error = "Could not load: " + ex.Message;
+        }
+    }
+
+    private async Task OnInstanceValueChangedAsync(string value)
+    {
+        if (!int.TryParse(value, out var id) || id == _selectedInstanceId)
+            return;
+        _selectedInstanceId = id;
+        _error = null;
+        try
+        {
+            await LoadInstanceScopedDataAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = "Could not load: " + ex.Message;
+        }
     }
 
     private async Task RefreshDeploymentStateAsync()
@@ -496,6 +625,12 @@ else
         ? $"{(used * 100.0 / total):0}%"
         : "n/a";
 
+    /// <summary>Only an engine that reports LiveState (today: Strata) ever reaches this --
+    /// capitalized as-is rather than switched over a fixed state list, so a state this
+    /// dashboard hasn't seen confirmed yet still shows something instead of disappearing.</summary>
+    private static string LiveStateLabel(string state) =>
+        state.Length == 0 ? state : char.ToUpperInvariant(state[0]) + state[1..];
+
     private void OpenCeremony(int? resumeDeploymentId, bool rollback = false)
     {
         if (rollback)
@@ -527,23 +662,17 @@ else
         _redeployBusy = true;
         try
         {
-            // If the "last working" deployment IS the DB's current active row
-            // (the IdleVsActive case: the supervisor crashed/died after it, but
-            // nothing ever flipped the DB's own active flag), a plain SwapAsync
-            // would silently no-op via its own "already active" short-circuit --
-            // same (model, recipe) pair, as far as the DB can tell. ForceRedeployAsync
-            // exists specifically to bypass that for this exact mismatch. A
-            // genuinely idle instance (no active row at all) still goes through
-            // the normal SwapAsync path. If the model or recipe behind "last
-            // working" has since been deleted (ModelId/RecipeId null), SwapAsync
-            // has nothing live to pre-flight/build against -- fall back to
-            // replaying that deployment's own frozen args_snapshot instead, same
-            // as the Deployments page's "Redeploy this".
-            var result = _activeDeployment is not null && _activeDeployment.Id == _lastWorking.Id
-                ? await Swap.ForceRedeployAsync(_instance.Id)
-                : _lastWorking.ModelId is int lastWorkingModelId && _lastWorking.RecipeId is int lastWorkingRecipeId
-                    ? await Swap.SwapAsync(_instance.Id, lastWorkingModelId, lastWorkingRecipeId, acknowledgeServedNameChange: true)
-                    : await Swap.RedeployAsync(_lastWorking.Id);
+            // SwapAsync always rebuilds argv and redeploys now (no more "already active"
+            // short-circuit), so the IdleVsActive case -- the supervisor crashed/died after
+            // this deployment, but nothing ever flipped the DB's own active flag -- no longer
+            // needs ForceRedeployAsync's special bypass; a plain SwapAsync handles it the same
+            // as any other re-deploy. If the model or recipe behind "last working" has since
+            // been deleted (ModelId/RecipeId null), SwapAsync has nothing live to pre-flight/
+            // build against -- fall back to replaying that deployment's own frozen
+            // args_snapshot instead, same as the Deployments page's "Redeploy this".
+            var result = _lastWorking.ModelId is int lastWorkingModelId && _lastWorking.RecipeId is int lastWorkingRecipeId
+                ? await Swap.SwapAsync(_instance.Id, lastWorkingModelId, lastWorkingRecipeId, acknowledgeServedNameChange: true)
+                : await Swap.RedeployAsync(_lastWorking.Id);
             _resumeDeploymentId = result.DeploymentId;
             _swapOpen = true;
         }
@@ -639,11 +768,16 @@ else
         // Avg can't be maintained incrementally without also removing samples that
         // age out of the rolling window, so it's just re-queried periodically instead
         // (only while samples are actually arriving — nothing changes while idle).
-        if (s.GenTps is > 0)
+        // Prefer the engine's own live rate over the counter-derived GenTps when it
+        // reports one -- GenTps is flat zero mid-generation for an engine whose token
+        // counter only advances at completion (confirmed live for Strata), which this
+        // in-memory running max/min would otherwise bake in as a false "Low".
+        var tps = s.LiveTokensPerSec ?? s.GenTps;
+        if (tps is > 0)
         {
             _genStats = _genStats is null
-                ? new GenerationThroughputStats { Peak = s.GenTps.Value, Avg = s.GenTps.Value, Low = s.GenTps.Value }
-                : _genStats with { Peak = Math.Max(_genStats.Peak, s.GenTps.Value), Low = Math.Min(_genStats.Low, s.GenTps.Value) };
+                ? new GenerationThroughputStats { Peak = tps.Value, Avg = tps.Value, Low = tps.Value }
+                : _genStats with { Peak = Math.Max(_genStats.Peak, tps.Value), Low = Math.Min(_genStats.Low, tps.Value) };
             await RefreshGenStatsAsync(s.SourceId, force: false);
         }
 

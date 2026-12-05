@@ -28,6 +28,24 @@ public class EngineSplitTests
     }
 
     [Fact]
+    public void StrataRecipe_HasNoVllmOnlyDials()
+    {
+        string[] vllmOnly =
+        [
+            "GpuMemoryUtilization", "KvCacheDtype", "Dtype", "EnforceEager", "MaxNumBatchedTokens",
+            "BlockSize", "SpeculativeDecoding", "SpeculativeTokens", "EnableAutoToolChoice",
+            "ToolCallParser", "ReasoningParser",
+        ];
+        var names = typeof(StrataRecipe).GetProperties().Select(p => p.Name).ToHashSet();
+        foreach (var dial in vllmOnly)
+            Assert.DoesNotContain(dial, names);
+    }
+
+    [Fact]
+    public void StrataRecipe_HasNoLlamaCppOnlyDials() =>
+        Assert.DoesNotContain("GpuLayers", typeof(StrataRecipe).GetProperties().Select(p => p.Name));
+
+    [Fact]
     public void SharedBase_HoldsOnlyTheFieldsBothEnginesUse()
     {
         var names = typeof(Recipe).GetProperties().Select(p => p.Name).Where(n => n != "EqualityContract").OrderBy(n => n);
@@ -35,6 +53,7 @@ public class EngineSplitTests
         Assert.True(typeof(Recipe).IsAbstract);
         Assert.True(typeof(VllmRecipe).IsSubclassOf(typeof(Recipe)));
         Assert.True(typeof(LlamaCppRecipe).IsSubclassOf(typeof(Recipe)));
+        Assert.True(typeof(StrataRecipe).IsSubclassOf(typeof(Recipe)));
     }
 
     // ---- factory ----
@@ -110,5 +129,31 @@ public class EngineSplitTests
         var result = CompatibilityPass.Check(model, new LlamaCppRecipe { MaxModelLen = 8192 }, server);
         Assert.DoesNotContain(result.SoftWarnings, i => i.Code == "gpu_memory_utilization_too_low");
         Assert.Contains(result.SoftWarnings, i => i.Code == "max_model_len_exceeds_model_limit");
+    }
+
+    // ---- S1.6: a StrataRecipe is never scored by vLLM's VRAM/dtype heuristics ----
+
+    [Fact]
+    public void StrataRecipe_IsNeverScoredByVllmVramRules()
+    {
+        var model = new RecipeModel { Path = "/data/models/qwen" };
+        var server = new RecipeServer { ModelsDir = "/data/models", GpuName = "Intel Arc Pro B70", GpuMemGb = 32 };
+        var result = CompatibilityPass.Check(model, new StrataRecipe(), server);
+
+        var codes = result.HardBlocks.Select(i => i.Code).Concat(result.SoftWarnings.Select(i => i.Code));
+        foreach (var forbidden in new[]
+        {
+            "gpu_memory_utilization_too_low", "gpu_memory_utilization_out_of_range",
+            "dtype_auto_on_intel", "dtype_bfloat16_blocked_on_intel", "tensor_parallel_exceeds_gpu_count",
+        })
+            Assert.DoesNotContain(forbidden, codes);
+    }
+
+    [Fact]
+    public void StrataRecipe_SharedRulesStillApply()
+    {
+        var result = CompatibilityPass.CheckRecipe(new StrataRecipe { MaxModelLen = 0, ServedModelName = "-bad" }, PlainServer());
+        Assert.Contains(result.HardBlocks, i => i.Code == "max_model_len_not_positive");
+        Assert.Contains(result.HardBlocks, i => i.Code == "served_model_name_invalid");
     }
 }

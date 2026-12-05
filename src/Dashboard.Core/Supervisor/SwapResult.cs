@@ -2,9 +2,9 @@ namespace Dashboard.Core.Supervisor;
 
 public sealed record SwapResult
 {
-    /// <summary>"pending" | "already_active" | "cancelled" -- Swap/Rollback/
-    /// Restart return "pending" immediately (P10b: the supervisor call
-    /// returned, but the deploy hasn't reached a terminal state yet --
+    /// <summary>"pending" | "cancelled" -- Swap/Rollback/Restart return
+    /// "pending" immediately (P10b: the supervisor call returned, but the
+    /// deploy hasn't reached a terminal state yet --
     /// <see cref="Dashboard.Core.Abstractions.IDeploymentEventApplier"/>,
     /// fed by push with catch-up polling as the fallback, resolves it to
     /// active/failed/stopped asynchronously). Cancel/Stop still have an
@@ -12,8 +12,6 @@ public sealed record SwapResult
     /// with nothing further to wait on.</summary>
     public required string Outcome { get; init; }
 
-    /// <summary>The deployment row id -- null for "already_active" (no row
-    /// is created, per the page's own "not a swap" rule).</summary>
     public int? DeploymentId { get; init; }
 }
 

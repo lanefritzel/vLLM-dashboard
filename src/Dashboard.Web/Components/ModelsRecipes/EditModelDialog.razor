@@ -34,6 +34,15 @@
                 </UiSelect>
             </UiField>
         </div>
+        @if (Engine == Dashboard.Core.Models.SourceType.Strata)
+        {
+            <div class="col-md-6">
+                <UiField Label="Strata quant" For="em-strata-quant"
+                         Hint="The exact token Strata's --model flag expects (e.g. iq3_xxs) -- raw GGUF packs have no config.json to auto-detect this from.">
+                    <UiInput Id="em-strata-quant" Value="@(_strataQuant ?? "")" ValueChanged="@(v => _strataQuant = string.IsNullOrWhiteSpace(v) ? null : v)" Disabled="_busy" />
+                </UiField>
+            </div>
+        }
     </div>
 </Dialog>
 
@@ -46,12 +55,19 @@
 
 @code {
     [Parameter, EditorRequired] public Model Model { get; set; } = null!;
+
+    /// <summary>The selected instance's engine (same source the page passes to
+    /// RecipeEditorDialog) -- a model is server-scoped, not engine-scoped, so this
+    /// only gates which engine-specific fields (Strata quant) this dialog shows.</summary>
+    [Parameter] public Dashboard.Core.Models.SourceType Engine { get; set; } = Dashboard.Core.Models.SourceType.Vllm;
+
     [Parameter] public EventCallback<Model> OnSaved { get; set; }
     [Parameter] public EventCallback OnCancelled { get; set; }
 
     private string _name = "";
     private string _path = "";
     private string _loadFormat = "auto";
+    private string? _strataQuant;
     private bool _busy;
     private bool _showPathPicker;
     private string? _error;
@@ -66,6 +82,7 @@
         _name = Model.Name;
         _path = Model.Path;
         _loadFormat = string.IsNullOrWhiteSpace(Model.LoadFormat) ? "auto" : Model.LoadFormat;
+        _strataQuant = Model.StrataQuant;
     }
 
     private async Task RequestCancel() => await OnCancelled.InvokeAsync();
@@ -83,7 +100,7 @@
                 Id = Model.Id, ServerId = Model.ServerId, DisplayName = Model.DisplayName,
                 SourceType = Model.SourceType, RepoId = Model.RepoId, SizeBytes = Model.SizeBytes,
                 Quantization = Model.Quantization, Config = Model.Config, Status = Model.Status, CreatedAt = Model.CreatedAt,
-                Name = _name.Trim(), Path = _path.Trim(), LoadFormat = _loadFormat,
+                Name = _name.Trim(), Path = _path.Trim(), LoadFormat = _loadFormat, StrataQuant = _strataQuant,
             };
             var saved = await Models.UpdateAsync(edited);
             await OnSaved.InvokeAsync(saved);

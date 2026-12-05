@@ -27,6 +27,13 @@ public sealed class ParsedModelMetrics
     public double? QueueSum { get; set; }
     public double? QueueCount { get; set; }
 
+    // Live/instantaneous values, distinct from the cumulative counters above --
+    // populated only by an engine that reports a real right-now rate/state rather
+    // than one the aggregator would have to derive from a counter delta (Strata
+    // does; vLLM/llama.cpp don't, and stay null). See the note on TryApply.
+    public double? LiveTokensPerSec { get; set; }
+    public string? LiveState { get; set; }
+
     public int PopulatedCount { get; set; }
 }
 
@@ -96,6 +103,19 @@ public static class PrometheusParser
                 m.PopulatedCount++;
         }
 
+        // strata:live_state is categorical (one line per possible state, exactly one
+        // reading 1), not summable like everything else above -- StrataLiveState already
+        // has the tested regex for "which one reads 1," so it's reused here rather than
+        // duplicated. Engines that don't emit it (everything but Strata, today) leave
+        // every model's LiveState null.
+        var liveState = StrataLiveState.Parse(text);
+        if (liveState is not null)
+        {
+            var primary = result.PickPrimary();
+            if (primary is not null)
+                primary.LiveState = liveState;
+        }
+
         return result;
     }
 
@@ -152,10 +172,20 @@ public static class PrometheusParser
         return labelsBlock.Substring(start, end - start);
     }
 
+    /// <summary>S2.7 originally refused any <c>strata:*</c> case here, keeping MetricsSnapshot
+    /// engine-neutral by construction. Revisited: a live check against a real instance showed
+    /// Strata's own UI gets a smooth live tok/s precisely because it reads
+    /// <c>strata:live_tok_s</c> -- a true instantaneous gauge -- while this dashboard was instead
+    /// computing a rate from <c>vllm:generation_tokens_total</c>, a counter Strata only advances
+    /// on request completion (flat zero during generation, one large spike at the end). The case
+    /// below stays engine-neutral in shape (a live rate any engine could report, stored in a
+    /// plain nullable field) even though only Strata's metric name populates it today -- gpu_util
+    /// and the rest of strata:* still don't belong here, only this one live rate.</summary>
     private static bool TryApply(string key, ParsedModelMetrics m, double value)
     {
         switch (key)
         {
+            case "strata:live_tok_s": m.LiveTokensPerSec = value; return true;
             case "vllm:num_requests_running": m.Running = value; return true;
             case "vllm:num_requests_waiting": m.Waiting = value; return true;
 

@@ -33,11 +33,12 @@ public class MetricsWidgetCatalogTests
     }
 
     [Fact]
-    public void RealRegisteredWidgets_AreBothPresent()
+    public void RealRegisteredWidgets_AreAllPresent()
     {
-        IMetricsWidgetSource[] sources = [new ThroughputWidgetSource(), new KvCacheWidgetSource()];
+        IMetricsWidgetSource[] sources =
+            [new ThroughputWidgetSource(), new KvCacheWidgetSource(), new StrataContextUsageWidgetSource()];
         var catalog = new MetricsWidgetCatalog(sources);
 
-        Assert.Equal(["throughput", "kv-cache"], catalog.Widgets.Select(w => w.Key));
+        Assert.Equal(["throughput", "kv-cache", "strata-context-usage"], catalog.Widgets.Select(w => w.Key));
     }
 }

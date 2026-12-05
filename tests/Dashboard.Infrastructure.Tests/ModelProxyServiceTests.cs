@@ -28,6 +28,12 @@ public class ModelProxyServiceTests(PostgresFixture postgres) : IAsyncDisposable
     /// lets a test assert what the proxy actually forwarded, e.g. a rewritten "model".</summary>
     private string? _lastUpstreamBody;
 
+    /// <summary>The last request's header names, captured for S3.4: proves ModelProxyService
+    /// never sends Authorization to a loopback/keyless instance (F§9), without needing a
+    /// second, header-focused fake upstream. Materialized immediately rather than keeping
+    /// the live IHeaderDictionary, which Kestrel may reuse/clear once the request ends.</summary>
+    private HashSet<string>? _lastUpstreamHeaderNames;
+
     public async ValueTask DisposeAsync()
     {
         if (_dashboardHost is not null) await _dashboardHost.StopAsync();
@@ -47,6 +53,7 @@ public class ModelProxyServiceTests(PostgresFixture postgres) : IAsyncDisposable
         {
             using (var reader = new StreamReader(context.Request.Body))
                 _lastUpstreamBody = await reader.ReadToEndAsync();
+            _lastUpstreamHeaderNames = context.Request.Headers.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
             context.Response.ContentType = "text/event-stream";
             foreach (var chunk in sseChunks)
             {
@@ -393,6 +400,50 @@ public class ModelProxyServiceTests(PostgresFixture postgres) : IAsyncDisposable
         Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
         var body = await response.Content.ReadAsStringAsync();
         Assert.Contains("OK", body);
+    }
+
+    /// <summary>S3.4: verifies, against a Strata-labeled attached instance with no
+    /// Deployment row at all (S3.2: deploy is inert, so one never gets created), that
+    /// ModelProxyService needs no code change -- the same bare http://host:port build
+    /// NoAdminUrlButHostSet_StillForwardsNormally already proves, plus the keyless/loopback
+    /// claim from F§9: no Authorization header reaches the upstream.</summary>
+    [Fact]
+    public async Task AttachedStrataInstance_ForwardsWithNoAuthorizationHeader_AndNoDeploymentRow()
+    {
+        var sseChunks = new[] { "data: {\"choices\":[{\"delta\":{\"content\":\"OK\"}}]}\n\n", "data: [DONE]\n\n" };
+        var upstream = await StartFakeUpstreamAsync(sseChunks, TimeSpan.Zero);
+        var (scopeFactory, client, _) = await StartDashboardHostAsync();
+        var upstreamUri = new Uri(upstream);
+
+        using (var scope = scopeFactory.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var server = new Server { Label = "primary", ModelsDir = "/models" };
+            db.ServersV2.Add(server);
+            await db.SaveChangesAsync();
+
+            db.InstancesV2.Add(new Instance
+            {
+                ServerId = server.Id, Label = "strata", ProxySlug = "strata", Engine = "strata",
+                AdminUrl = null, Host = upstreamUri.Host, Port = upstreamUri.Port,
+            });
+            await db.SaveChangesAsync();
+
+            // No Model/Recipe/Deployment rows at all: an attached instance's model is
+            // Strata's own config, never something this app deployed.
+            Assert.Empty(db.DeploymentsV2);
+        }
+
+        // No "model" field -- CheckModelActiveAsync is only invoked when one is present
+        // (ModelProxyService.HandleAsync), so this exercises the actual attach-only path
+        // rather than the registered-model-matching machinery that has nothing to match
+        // against here.
+        var response = await client.PostAsync("/proxy/strata/v1/chat/completions",
+            new StringContent("""{"messages":[]}""", System.Text.Encoding.UTF8, "application/json"));
+
+        Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("OK", await response.Content.ReadAsStringAsync());
+        Assert.DoesNotContain("Authorization", _lastUpstreamHeaderNames!);
     }
 
     /// <summary>Neither Host nor AdminUrl set -- genuinely nothing to forward

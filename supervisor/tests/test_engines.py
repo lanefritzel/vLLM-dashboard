@@ -12,9 +12,19 @@ import http.server
 import json
 import threading
 
-from supervisor.engines import engine_from_env, engine_info, extract_value, fetch_version, served_model_name, tracker_for
+from supervisor.engines import (
+    engine_from_env,
+    engine_info,
+    extract_value,
+    fetch_version,
+    model_loaded,
+    resolve_served_model_name,
+    served_model_name,
+    tracker_for,
+)
 from supervisor.startup_phases import StartupTracker
 from supervisor.startup_phases_llamacpp import LlamaCppStartupTracker
+from supervisor.startup_phases_strata import StrataStartupTracker
 
 
 def test_engine_defaults_to_vllm_when_unset():
@@ -33,6 +43,7 @@ def test_unknown_engine_is_rejected_loudly():
 def test_tracker_for_picks_the_engines_own_tracker():
     assert isinstance(tracker_for("vllm"), StartupTracker)
     assert isinstance(tracker_for("llamacpp"), LlamaCppStartupTracker)
+    assert isinstance(tracker_for("strata"), StrataStartupTracker)
 
 
 def test_each_call_gets_a_fresh_tracker():
@@ -47,6 +58,12 @@ def test_served_model_name_uses_each_engines_own_flag():
 def test_served_model_name_ignores_the_other_engines_flag():
     assert served_model_name(["llama-server", "--served-model-name", "x"], "llamacpp") is None
     assert served_model_name(["vllm", "serve", "--alias", "x"], "vllm") is None
+
+
+def test_served_model_name_is_none_for_strata_not_a_keyerror():
+    # S4.3: Strata has no argv flag for its served name at all -- this must stay a plain
+    # None, the same as any other "don't know yet", never raise.
+    assert served_model_name(["strata", "launch", "--model", "x"], "strata") is None
 
 
 def test_engine_info_reports_name_and_a_nullable_version():
@@ -105,3 +122,81 @@ def test_extract_value_is_the_one_shared_argv_lookup():
     assert extract_value(["a", "--port", "1"], "--port") == "1"
     assert extract_value(["a", "--port"], "--port") is None
     assert extract_value(["a"], "--port") is None
+
+
+def test_fetch_version_reads_stratas_build_info_from_props_too():
+    # S4.4, confirmed live 2026-12-02: a real tes.home instance's /props carries
+    # "build_info": "Strata 0.1.63" -- the same field, same shape llama.cpp uses.
+    srv = _serve({"model_alias": "m", "build_info": "Strata 0.1.63"})
+    try:
+        assert fetch_version("strata", srv.server_address[1]) == "Strata 0.1.63"
+    finally:
+        srv.shutdown()
+
+
+def _serve_paths(by_path: dict, status: int = 200):
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path not in by_path:
+                self.send_response(404)
+                self.end_headers()
+                return
+            body = json.dumps(by_path[self.path]).encode()
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+def test_resolve_served_model_name_prefers_model_alias_on_props():
+    srv = _serve_paths({
+        "/props": {"model_alias": "qwen3.8-flash-next-iq3_xxs"},
+        "/v1/models": {"object": "list", "data": [{"id": "some-other-id"}]},
+    })
+    try:
+        assert resolve_served_model_name("strata", srv.server_address[1]) == "qwen3.8-flash-next-iq3_xxs"
+    finally:
+        srv.shutdown()
+
+
+def test_resolve_served_model_name_falls_back_to_v1_models_when_props_has_no_alias():
+    srv = _serve_paths({
+        "/props": {"total_slots": 1},  # no model_alias key at all
+        "/v1/models": {"object": "list", "data": [{"id": "qwen3.8-flash-next-iq3_xxs"}]},
+    })
+    try:
+        assert resolve_served_model_name("strata", srv.server_address[1]) == "qwen3.8-flash-next-iq3_xxs"
+    finally:
+        srv.shutdown()
+
+
+def test_resolve_served_model_name_is_none_when_nothing_answers_yet():
+    assert resolve_served_model_name("strata", 1) is None  # nothing listening
+
+
+def test_resolve_served_model_name_is_a_noop_for_engines_that_already_have_argv_names():
+    srv = _serve_paths({"/props": {"model_alias": "should-never-be-read"}})
+    try:
+        assert resolve_served_model_name("llamacpp", srv.server_address[1]) is None
+        assert resolve_served_model_name("vllm", srv.server_address[1]) is None
+    finally:
+        srv.shutdown()
+
+
+def test_model_loaded_reads_stratas_own_loaded_field():
+    # S4.6, confirmed live: a real instance's /health carries "loaded": true/false.
+    assert model_loaded("strata", {"loaded": True}) is True
+    assert model_loaded("strata", {"loaded": False}) is False
+    assert model_loaded("strata", {}) is False  # missing is treated as not loaded, not a crash
+
+
+def test_model_loaded_is_always_true_for_engines_with_no_parked_state():
+    assert model_loaded("vllm", {}) is True
+    assert model_loaded("llamacpp", {"loaded": False}) is True  # the key means nothing to llama.cpp
