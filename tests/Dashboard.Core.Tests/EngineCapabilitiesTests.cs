@@ -21,6 +21,21 @@ public class EngineCapabilitiesTests
     public void HasActivationMap(SourceType engine, bool expected) =>
         Assert.Equal(expected, EngineCapabilities.Has(engine, EngineCapability.ActivationMap));
 
+    /// <summary>Plan S3.4: the tile KvCacheUsage's own doc comment promised, reusing the exact
+    /// same MetricsSnapshot.KvPct value but under a Strata-only, correctly-worded label. Must
+    /// never overlap with KvCacheUsage -- the two labels mean different things, and this engine
+    /// capability model is how the UI tells them apart.</summary>
+    [Theory]
+    [InlineData(SourceType.Vllm, false)]
+    [InlineData(SourceType.LlamaCpp, false)]
+    [InlineData(SourceType.Strata, true)]
+    public void HasStrataRequestContextUsage_IsStrataOnly_AndNeverTrueWhereKvCacheUsageIs(SourceType engine, bool expected)
+    {
+        Assert.Equal(expected, EngineCapabilities.Has(engine, EngineCapability.StrataRequestContextUsage));
+        Assert.False(EngineCapabilities.Has(engine, EngineCapability.KvCacheUsage) &&
+                     EngineCapabilities.Has(engine, EngineCapability.StrataRequestContextUsage));
+    }
+
     [Theory]
     [InlineData(SourceType.Vllm, true)]
     [InlineData(SourceType.LlamaCpp, false)]

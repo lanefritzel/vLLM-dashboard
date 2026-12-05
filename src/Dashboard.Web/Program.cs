@@ -123,6 +123,7 @@ builder.Services.AddSingleton<IInferenceProbe, Dashboard.Application.Metrics.Inf
 // class plus one line here, nothing else.
 builder.Services.AddSingleton<Dashboard.Web.Metrics.IMetricsWidgetSource, Dashboard.Web.Metrics.ThroughputWidgetSource>();
 builder.Services.AddSingleton<Dashboard.Web.Metrics.IMetricsWidgetSource, Dashboard.Web.Metrics.KvCacheWidgetSource>();
+builder.Services.AddSingleton<Dashboard.Web.Metrics.IMetricsWidgetSource, Dashboard.Web.Metrics.StrataContextUsageWidgetSource>();
 builder.Services.AddSingleton<Dashboard.Web.Metrics.IMetricsWidgetCatalog, Dashboard.Web.Metrics.MetricsWidgetCatalog>();
 // P7: the proxy (observing a real llama.cpp stream) and the poller (scraping /metrics)
 // are two producers feeding the same IMetricsService/MetricsHub consumer -- this is the

@@ -211,6 +211,10 @@ else
             <StatCard Label="Avg (30d)" Value="@MetricsFormat.Fmt(_genStats?.Avg)" Unit="tok/s" Info="Average generation throughput while actively generating, last 30 days" />
             <StatCard Label="Low (30d)" Value="@MetricsFormat.Fmt(_genStats?.Low)" Unit="tok/s" Info="Lowest generation throughput while actively generating, last 30 days" />
             <MetricsWidgetHost Definition="@KvWidget" Engine="@_instance.EngineType" Sample="@_latestSample" />
+            @foreach (var w in OtherActiveWidgets)
+            {
+                <MetricsWidgetHost Definition="@w" Engine="@_instance.EngineType" Sample="@_latestSample" />
+            }
         </div>
         <div class="ui-toolbar" style="margin-bottom: 0;">
             <UiButton Variant="link" Size="sm" OnClick="ToggleExpandChartAsync">@(_expandChart ? "Hide full chart" : "Show full chart")</UiButton>
@@ -293,6 +297,17 @@ else
     /// no such constraint and renders every registered widget generically (W3).</summary>
     private MetricsWidgetDefinition ThroughputWidget => WidgetCatalog.Widgets.First(w => w.Key == "throughput");
     private MetricsWidgetDefinition KvWidget => WidgetCatalog.Widgets.First(w => w.Key == "kv-cache");
+
+    /// <summary>Every other registered widget this engine can back up (anything besides the two
+    /// fixed slots above). Compact mode must render ALL of ActiveWidgets, not just those two --
+    /// EnsureChartsAsync's sparkline loop below iterates ActiveWidgets and only latches _chartKey
+    /// once every one of them actually created a canvas; a widget missing from this markup makes
+    /// chart_create fail for it forever, so _chartKey never latches, so EnsureChartsAsync's
+    /// chart_dispose_all() keeps re-running on every poll and wipes the full/expanded charts too
+    /// (confirmed 2026-12-04: this is what emptied Throughput's chart after adding a third widget
+    /// whose compact canvas this loop previously omitted).</summary>
+    private IEnumerable<MetricsWidgetDefinition> OtherActiveWidgets =>
+        ActiveWidgets.Where(w => w.Key != "throughput" && w.Key != "kv-cache");
 
     /// <summary>Only the widgets the current instance's engine can actually back up -- never create
     /// or push to a canvas for one that would just show "not available".</summary>

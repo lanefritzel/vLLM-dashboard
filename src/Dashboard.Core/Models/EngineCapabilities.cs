@@ -28,7 +28,7 @@ public static class EngineCapabilities
         // today (S1.4) are runtime config keys, not the sizing-and-memory fields this flag
         // gates -- true would mean "render the vLLM sizing block," which would be wrong for
         // Strata until a dedicated dial editor exists.
-        [SourceType.Strata] = new(),
+        [SourceType.Strata] = new() { EngineCapability.StrataRequestContextUsage },
     };
 
     public static bool Has(SourceType engine, EngineCapability capability) =>
@@ -125,4 +125,9 @@ public enum EngineCapability
     /// true would mean "render the vLLM sizing block," which would be wrong until a dedicated
     /// Strata dial editor exists.</summary>
     TuningDials,
+    /// <summary>Plan S3.4, the tile <see cref="KvCacheUsage"/>'s own doc comment promised:
+    /// Strata-only, reads the exact same MetricsSnapshot.KvPct value as KvCacheUsage would,
+    /// but under a label that says what it actually is -- the running request's own share of
+    /// its context, never a shared-pool fullness figure vLLM/llama.cpp's label would imply.</summary>
+    StrataRequestContextUsage,
 }

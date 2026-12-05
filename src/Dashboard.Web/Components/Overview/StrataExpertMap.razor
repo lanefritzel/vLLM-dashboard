@@ -82,24 +82,28 @@ else
     private bool _trafficStripPollRunning;
     private StrataTrafficStrip? _strip;
 
+    // A NotReachable reading can be a transient blip (e.g. the engine mid-redeploy) rather
+    // than a real absence -- confirmed live (2026-12-04): a probe that happened to land during
+    // one such blip left the tile stuck showing "Connection refused" for the rest of the
+    // circuit's lifetime, long after the engine was back up and serving, because the probe
+    // only ever ran once in OnInitializedAsync with no retry. Retried here on the same timer
+    // pattern as the traffic strip, until it stops being NotReachable.
+    // Not readonly: tests shrink this so a retry doesn't mean a real 15s wait.
+    public static TimeSpan RetryProbeInterval = TimeSpan.FromSeconds(15);
+    private System.Threading.Timer? _retryProbeTimer;
+    private bool _retryProbeRunning;
+    private string? _baseUrl;
+
     protected override async Task OnInitializedAsync()
     {
-        var baseUrl = ModelProxyService.BuildInferenceBaseUrl(Instance);
-        if (baseUrl is not null)
+        _baseUrl = ModelProxyService.BuildInferenceBaseUrl(Instance);
+        if (_baseUrl is not null)
         {
-            var result = await new StrataExpertHeatProbe(baseUrl, HttpClientFactory).ProbeAsync();
-            _state = result.State;
-            _detail = result.Detail;
-            if (_state == ExpertHeatState.Available)
+            await RunProbeAsync(_baseUrl);
+            if (_state == ExpertHeatState.NotReachable)
             {
-                _layers = result.Layers ?? 0;
-                _experts = result.Experts ?? 0;
-                _ranked = result.Ranked ?? 0;
-                _savedAt = result.SavedAt;
-                _everyMin = result.EveryMin;
-                BuildWindows();
-                _trafficStripTimer = new System.Threading.Timer(
-                    _ => _ = PollTrafficStripAsync(baseUrl), null, TimeSpan.Zero, TrafficStripPollInterval);
+                _retryProbeTimer = new System.Threading.Timer(
+                    _ => _ = RetryProbeAsync(_baseUrl), null, RetryProbeInterval, RetryProbeInterval);
             }
         }
         else
@@ -109,6 +113,44 @@ else
         }
 
         _loading = false;
+    }
+
+    private async Task RunProbeAsync(string baseUrl)
+    {
+        var result = await new StrataExpertHeatProbe(baseUrl, HttpClientFactory).ProbeAsync();
+        _state = result.State;
+        _detail = result.Detail;
+        if (_state == ExpertHeatState.Available)
+        {
+            _layers = result.Layers ?? 0;
+            _experts = result.Experts ?? 0;
+            _ranked = result.Ranked ?? 0;
+            _savedAt = result.SavedAt;
+            _everyMin = result.EveryMin;
+            BuildWindows();
+            _trafficStripTimer = new System.Threading.Timer(
+                _ => _ = PollTrafficStripAsync(baseUrl), null, TimeSpan.Zero, TrafficStripPollInterval);
+        }
+    }
+
+    private async Task RetryProbeAsync(string baseUrl)
+    {
+        if (_disposed || _retryProbeRunning) return;
+        _retryProbeRunning = true;
+        try
+        {
+            await RunProbeAsync(baseUrl);
+            if (_state != ExpertHeatState.NotReachable)
+            {
+                if (_retryProbeTimer is not null)
+                    await _retryProbeTimer.DisposeAsync();
+                _retryProbeTimer = null;
+            }
+            await InvokeAsync(StateHasChanged);
+        }
+        catch (JSDisconnectedException) { }
+        catch (Exception) { /* next tick either recovers or the timer gets disposed */ }
+        finally { _retryProbeRunning = false; }
     }
 
     private async Task PollTrafficStripAsync(string baseUrl)
@@ -172,6 +214,8 @@ else
         _disposed = true;
         if (_trafficStripTimer is not null)
             await _trafficStripTimer.DisposeAsync();
+        if (_retryProbeTimer is not null)
+            await _retryProbeTimer.DisposeAsync();
         if (!_started) return;
         try { await JS.InvokeVoidAsync("exphm_stop"); }
         catch { /* circuit may already be gone */ }

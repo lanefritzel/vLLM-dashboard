@@ -1,5 +1,6 @@
 using System.Linq;
 using System.Net;
+using System.Threading;
 using Bunit;
 using Dashboard.Core.Abstractions;
 using Dashboard.Core.Models;
@@ -123,6 +124,44 @@ public class StrataExpertMapTests : BunitContext
             """{"configured":true,"every_min":10,"saved_at":"2026-11-30T00:00:00Z","layers":1,"experts":2,"ranked":2,"rank":[0,1]}""");
         cut.WaitForAssertion(() => Assert.Contains("2026-11-30T00:00:00Z", cut.Markup));
         Assert.DoesNotContain("0-127", cut.Markup);
+    }
+
+    private sealed class FlakyThenOkHandler(string okBody) : HttpMessageHandler
+    {
+        private int _calls;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (Interlocked.Increment(ref _calls) == 1)
+                return Task.FromException<HttpResponseMessage>(new HttpRequestException("Connection refused (127.0.0.1:8085)"));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(okBody) });
+        }
+    }
+
+    [Fact]
+    public void NotReachable_RetriesAndRecoversOnceTheEngineAnswersAgain()
+    {
+        // Confirmed live (2026-12-04): a probe that happened to land during a transient
+        // connection failure left the tile stuck on "Could not reach this instance" for the
+        // rest of the circuit, long after the engine was back up -- the probe only ran once,
+        // with no retry. This pins the fix: it must recover without a page reload.
+        var original = StrataExpertMap.RetryProbeInterval;
+        StrataExpertMap.RetryProbeInterval = TimeSpan.FromMilliseconds(50);
+        try
+        {
+            Services.AddSingleton<IHttpClientFactory>(new HttpFactory(new FlakyThenOkHandler(
+                """{"configured":true,"every_min":10,"saved_at":"2026-11-30T00:00:00Z","layers":1,"experts":2,"ranked":2,"rank":[0,1]}""")));
+            var instance = new Instance { Id = 1, ServerId = 1, Label = "i", ProxySlug = "i", Engine = "strata", Host = "h", Port = 9999 };
+            var cut = Render<StrataExpertMap>(p => p.Add(c => c.Instance, instance));
+
+            // The first probe fails (FlakyThenOkHandler's one-time throw); recovery must come
+            // from the retry timer alone, with no page reload or re-render trigger from outside.
+            cut.WaitForAssertion(() => Assert.Contains("2026-11-30T00:00:00Z", cut.Markup), timeout: TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            StrataExpertMap.RetryProbeInterval = original;
+        }
     }
 
     [Fact]

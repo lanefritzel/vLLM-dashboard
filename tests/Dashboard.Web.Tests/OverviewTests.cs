@@ -22,7 +22,7 @@ public class OverviewTests : BunitContext
 
     private IRenderedComponent<Overview> RenderOverview(
         SourceType engine, Instance? instanceOverride = null, IHttpClientFactory? httpClientFactory = null,
-        IDeploymentService? deploymentService = null)
+        IDeploymentService? deploymentService = null, IMetricsWidgetCatalog? widgetCatalog = null)
     {
         Services.AddSingleton(ProxyStub.Create<IServerService>(h =>
             h["ListAsync"] = _ => Task.FromResult<IReadOnlyList<Server>>([new Server { Id = 1, Label = "s" }])));
@@ -44,7 +44,7 @@ public class OverviewTests : BunitContext
             })));
         Services.AddSingleton(ProxyStub.Create<IBootReconciler>());
         Services.AddSingleton(ProxyStub.Create<IMetricsHistory>());
-        Services.AddSingleton<IMetricsWidgetCatalog>(
+        Services.AddSingleton(widgetCatalog ??
             new MetricsWidgetCatalog([new ThroughputWidgetSource(), new KvCacheWidgetSource()]));
         // vLLM has EngineCapability.ActivationMap (see EngineCapabilities), so Overview also renders
         // <NeuronMap> for it -- that component needs its own control service registered here too.
@@ -110,6 +110,28 @@ public class OverviewTests : BunitContext
         Assert.Contains("id=\"ov2-throughput-spark\"", cut.Markup);
         Assert.Contains("doesn't report KV cache usage", cut.Markup);
         Assert.DoesNotContain("id=\"ov2-kv-spark\"", cut.Markup);
+    }
+
+    /// <summary>Regression (2026-12-04): adding a third widget (StrataContextUsageWidgetSource)
+    /// broke BOTH Throughput's and the new widget's full charts, because the compact stat row
+    /// only ever rendered two hardcoded widgets by Key. A widget that's available for this
+    /// engine but missing its compact sparkline canvas means chart_create fails for it on every
+    /// poll, so EnsureChartsAsync's _chartKey never latches, so its chart_dispose_all() keeps
+    /// re-running and wipes every other chart (full/expanded included) too. This pins the
+    /// general rule: every widget the catalog says is available for an engine must get a compact
+    /// canvas in the markup -- not just "throughput" and "kv-cache" -- for any catalog, present
+    /// or future.</summary>
+    [Fact]
+    public async Task Strata_EveryAvailableWidget_GetsItsOwnCompactSparklineCanvas()
+    {
+        var catalog = new MetricsWidgetCatalog(
+            [new ThroughputWidgetSource(), new KvCacheWidgetSource(), new StrataContextUsageWidgetSource()]);
+        var cut = RenderOverview(SourceType.Strata, widgetCatalog: catalog);
+
+        await cut.InvokeAsync(() => cut.Instance.OnSample(SampleJson(SourceType.Strata)));
+
+        foreach (var w in catalog.Widgets.Where(w => w.IsAvailable(SourceType.Strata)))
+            Assert.Contains($"id=\"{w.SparkCanvasId}\"", cut.Markup);
     }
 
     [Fact]
