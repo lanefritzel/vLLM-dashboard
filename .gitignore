@@ -20,3 +20,4 @@ deploy-dockerhub.sh
 
 # Local Claude Code project instructions -- not for the public repo.
 CLAUDE.md
+deploy/docker-compose.p16a-test.yml
