@@ -149,3 +149,27 @@
 
 .text-muted { color: var(--ui-muted); }
 .text-danger { color: var(--ui-danger); }
+
+/* <details>/<summary> disclosure triangle -- the native marker doesn't render
+   reliably across browsers once summary carries other classes, so it's drawn
+   explicitly here and rotated on [open] instead. */
+summary.details-toggle {
+  list-style: none;
+}
+
+summary.details-toggle::-webkit-details-marker {
+  display: none;
+}
+
+summary.details-toggle::before {
+  content: "\25B6";
+  display: inline-block;
+  margin-right: 6px;
+  font-size: 0.7em;
+  color: var(--ui-muted);
+  transition: transform 0.15s ease;
+}
+
+details[open] > summary.details-toggle::before {
+  transform: rotate(90deg);
+}
