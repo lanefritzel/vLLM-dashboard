@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -39,6 +40,19 @@ from typing import Callable, Optional
 TOOLS_DIR = Path("/opt/strata/terminal/tools")
 QWEN4_SPLIT_TOOL = TOOLS_DIR / "qwen4_split_gguf.py"
 IQ_PACK_TOOL = TOOLS_DIR / "iq_pack.py"
+MTP_FETCH_TOOL = TOOLS_DIR / "mtp_fetch.py"
+MTP_PACK_TOOL = TOOLS_DIR / "mtp_pack.py"
+MTP_RT_TOOL = TOOLS_DIR / "mtp_rt.py"
+
+_SHARD_PATTERN = re.compile(r"^(?P<base>.+)-(?P<idx>\d{5})-of-(?P<total>\d{5})\.gguf$", re.IGNORECASE)
+
+# How long between progress heartbeats while a prep subprocess runs (a full trunk-split + pack
+# for a 35B model takes several minutes -- the deploy modal needs more than one silent gap).
+HEARTBEAT_INTERVAL_SECONDS = 15.0
+
+
+class PrepFailedError(Exception):
+    pass
 
 # The only family confirmed to need the trunk-split precursor -- qwen4_split_gguf.py's own
 # docstring ties it specifically to this architecture's merged-tensor GGUF layout. Any other
@@ -102,15 +116,84 @@ def ensure_qwen4_ple_shard_name(model_path: str, quant: str) -> None:
         return
     canonical.symlink_to(actual.name)
 
-_SHARD_PATTERN = re.compile(r"^(?P<base>.+)-(?P<idx>\d{5})-of-(?P<total>\d{5})\.gguf$", re.IGNORECASE)
 
-# How long between progress heartbeats while a prep subprocess runs (a full trunk-split + pack
-# for a 35B model takes several minutes -- the deploy modal needs more than one silent gap).
-HEARTBEAT_INTERVAL_SECONDS = 15.0
+# MTP (speculative decoding): confirmed live from setup.py's own real build of this (grep hit at
+# setup.py:11949) -- the BF16 route fetches ONLY the 31 `mtp.*` tensors of Qwen4-35B-A3B's own
+# public checkpoint by HTTP range request (mtp_fetch.py's own code uses a real Range header, not
+# just its docstring's claim -- checked directly), never the whole ~114 GB repo. One chain,
+# shared across every quant (the drafter is the same base model regardless of which GGUF quant is
+# serving it), so it lives under <data_dir>/models/qwen4-35b-a3b/mtp-rt/ -- quant-folder-independent,
+# survives deleting/re-downloading any one quant's raw weights -- not under the pack dir, and not
+# gated on model_path at all.
+MTP_HOST = "https://huggingface.co"           # qwen4_family.py's own hf_endpoint() default
+MTP_REPO = "Qwen/Qwen4-35B-A3B"                # qwen4_family.MTP_REPO
+MTP_REVISION = "849378c8db0d4537b7c6731738147378729d8920"   # qwen4_family.HF_REVISION, pinned
+MTP_RT_DIRNAME = "mtp-rt"                      # qwen4_family.GGUF_MTP_RT -- the BF16-route name
 
 
-class PrepFailedError(Exception):
-    pass
+def qwen4_models_dir(data_dir: str) -> Path:
+    return Path(data_dir) / "models" / QWEN4_FAMILY
+
+
+def mtp_rt_dir(data_dir: str) -> Path:
+    return qwen4_models_dir(data_dir) / MTP_RT_DIRNAME
+
+
+def wants_mtp(drafting: Optional[str]) -> bool:
+    """Whether the recipe's own --drafting value (StrataRecipe.Drafting, already real argv --
+    nothing new to wire on the C# side) asks for the draft layer at all.
+
+    Confirmed live (2026-12-13) from runner.py's own resolution for the Qwen4 family:
+    `asked_mtp = s.mtp or {"off": "off", "mtp": "on"}.get(str(s.drafting or ""))` -- for this
+    family only the literal value "mtp" turns the sidecar on; "auto"/"dflash2"/"dfly" are valid
+    --drafting values for OTHER engines/models but fall through as a no-op here (dflash2 is
+    explicitly Qwen3.8-Flash-Next-only -- Strata's own launch output says so). Building the
+    runtime for any other value would be wasted work Strata will never actually use."""
+    return str(drafting or "").strip().lower() == "mtp"
+
+
+def needs_mtp(data_dir: str) -> bool:
+    """False once a previous run already built the runtime -- dense.bin is the last file
+    mtp_rt.py writes (named in its own --help text after experts.bin and before dense.txt, its
+    own last-listed output)."""
+    return not (mtp_rt_dir(data_dir) / "dense.bin").is_file()
+
+
+async def run_mtp(
+    data_dir: str,
+    record: Callable[[dict], None],
+    heartbeat_seconds: float = HEARTBEAT_INTERVAL_SECONDS,
+) -> None:
+    """Builds <data_dir>/models/qwen4-35b-a3b/mtp-rt/ from Qwen4-35B-A3B's own public checkpoint.
+    Call only when wants_mtp() and needs_mtp() are already True -- this itself does not check,
+    same convention as run_prep(). Failure here is NOT meant to fail the whole deploy (the
+    drafter is optional -- Strata's own setup.py treats a failed fetch the same way, its exit
+    codes OFFLINE/SLOW/NO_ANSWER all just mean "starts without the layer"): the caller should
+    catch PrepFailedError and continue, never propagate it into a failed deployment.
+    """
+    work_dir = qwen4_models_dir(data_dir) / "mtp-work"
+    work_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        repo_url = f"{MTP_HOST}/{MTP_REPO}/resolve/{MTP_REVISION}/"
+        await _run_tool(
+            [sys.executable, str(MTP_FETCH_TOOL), "fetch", "--out", str(work_dir), "--repo", repo_url],
+            step="fetching_drafter", record=record, heartbeat_seconds=heartbeat_seconds,
+        )
+        await _run_tool(
+            [sys.executable, str(MTP_FETCH_TOOL), "verify", "--out", str(work_dir), "--repo", repo_url],
+            step="verifying_drafter", record=record, heartbeat_seconds=heartbeat_seconds,
+        )
+        packed = work_dir / "mtp-q8_0.gguf"
+        await _run_tool(
+            [sys.executable, str(MTP_PACK_TOOL), "--src", str(work_dir), "--experts", "q8_0", "--out", str(packed)],
+            step="packing_drafter", record=record, heartbeat_seconds=heartbeat_seconds,
+        )
+        await _run_tool(
+            [sys.executable, str(MTP_RT_TOOL), "--gguf", str(packed), "--out", str(mtp_rt_dir(data_dir))],
+            step="building_drafter_runtime", record=record, heartbeat_seconds=heartbeat_seconds,
+        )
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
 
 
 def pack_dir_name(family: str, quant: str) -> str:

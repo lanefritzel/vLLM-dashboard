@@ -30,7 +30,16 @@ from .gpu_backend import GpuBackend, GpuInfo, detect_backend
 from .log_store import DeploymentArchive
 from .process_manager import ProcessManager
 from .smoke_test import SmokeResult, resolve_smoke_config, run_smoke_test
-from .strata_prep import QWEN4_FAMILY, PrepFailedError, ensure_qwen4_ple_shard_name, needs_prep, run_prep
+from .strata_prep import (
+    QWEN4_FAMILY,
+    PrepFailedError,
+    ensure_qwen4_ple_shard_name,
+    needs_mtp,
+    needs_prep,
+    run_mtp,
+    run_prep,
+    wants_mtp,
+)
 from .engines import (
     STRATA,
     VLLM,
@@ -421,6 +430,35 @@ class DeployRunner:
             self._state_store.save(state)
             return False
 
+    async def _ensure_strata_mtp(self, deployment_id: str, argv: list[str]) -> None:
+        """Strata-on-Intel-Arc-in-Docker, Qwen4-35B-A3B only, and only when the recipe's own
+        --drafting dial (StrataRecipe.Drafting, real argv already) asks for it: builds the
+        speculative-decoding draft layer the same way setup.py's own BF16 route does (see
+        strata_prep.py's doc comment on run_mtp -- a surgical HTTP-range fetch of ~5 GB, never the
+        whole ~114 GB checkpoint). One chain ever, shared across every quant -- a no-op on every
+        deploy after the first time any Qwen4 quant asked for drafting.
+
+        Unlike _ensure_strata_pack, a failure here never fails the deploy: Strata's own install
+        treats a failed drafter fetch as non-fatal (it starts without the layer), and the model
+        launches fine without a key missing from its run config -- see run_mtp's own doc comment.
+        """
+        family = extract_value(argv, "--family")
+        if family != QWEN4_FAMILY:
+            return
+        if not wants_mtp(extract_value(argv, "--drafting")):
+            return
+        data_dir = extract_value(argv, "--data-dir")
+        if not data_dir or not needs_mtp(data_dir):
+            return
+
+        def _record_progress(detail: dict) -> None:
+            self._record(deployment_id, "preparing_drafter", detail)
+
+        try:
+            await run_mtp(data_dir, record=_record_progress)
+        except PrepFailedError as exc:
+            self._record(deployment_id, "preparing_drafter", {"note": f"Speculative decoding not enabled: {exc}"})
+
     async def _watch_startup(
         self, deployment_id: str, port: int, max_wait: float, cancel_event: Optional[threading.Event] = None,
     ) -> float:
@@ -557,6 +595,7 @@ class DeployRunner:
             if self._engine == STRATA and self._gpu_backend.vendor == "intel":
                 if not await self._ensure_strata_pack(deployment_id, argv):
                     return False
+                await self._ensure_strata_mtp(deployment_id, argv)
 
             self._record(deployment_id, "starting")
             await asyncio.to_thread(self._process_manager.spawn, argv, env)

@@ -184,6 +184,11 @@
         // never gets an event for this key at all -- same as "stopping"/"releasing_gpu" above,
         // it's just marked Done the moment a later step's event arrives (StepState's own rule).
         ("preparing_weights", "Prepare weights for this card"),
+        // Strata-on-Intel-Arc, Qwen4-35B-A3B only, and only when the recipe's --drafting dial
+        // asks for speculative decoding -- see strata_prep.py's run_mtp doc comment. Same
+        // auto-skip-to-Done rule as "preparing_weights" above for every deploy that doesn't
+        // trigger it (drafting off, or the drafter already built from an earlier deploy).
+        ("preparing_drafter", "Prepare speculative decoding"),
         ("starting", "Start new process"),
         ("loading", "Load weights"),
         ("warming_up", "Warm up engine"),
@@ -401,7 +406,7 @@
 
     private readonly Dictionary<string, PhaseInfo> _phaseInfo = new();
 
-    private static bool IsPhaseState(string state) => state is "starting" or "loading" or "warming_up" or "preparing_weights";
+    private static bool IsPhaseState(string state) => state is "starting" or "loading" or "warming_up" or "preparing_weights" or "preparing_drafter";
 
     private static PhaseInfo? ParsePhaseInfo(string? detailJson)
     {
@@ -417,12 +422,16 @@
         catch { return null; }
     }
 
-    /// <summary>strata_prep.py's own step names -> plain English (the only two it ever sends --
-    /// see its run_prep's doc comment).</summary>
+    /// <summary>strata_prep.py's own step names -> plain English (run_prep's and run_mtp's --
+    /// see their own doc comments).</summary>
     private static string PrepStepLabel(string step) => step switch
     {
         "splitting_trunk" => "rewriting the model file this card needs",
         "packing" => "packing the weights for this card",
+        "fetching_drafter" => "downloading the speculative-decoding layer",
+        "verifying_drafter" => "checking the speculative-decoding layer",
+        "packing_drafter" => "packing the speculative-decoding layer",
+        "building_drafter_runtime" => "building the speculative-decoding layer for this card",
         _ => step,
     };
 
@@ -436,7 +445,7 @@
             if (info.Shards is { } shards) parts.Add($"shard {shards}");
         }
         if (key == "warming_up" && info.GraphsPct is { } g) parts.Add($"CUDA graphs {g}%");
-        if (key == "preparing_weights")
+        if (key == "preparing_weights" || key == "preparing_drafter")
         {
             if (info.Step is { } step) parts.Add(PrepStepLabel(step));
             if (info.ElapsedSeconds is { } s) parts.Add($"{s}s elapsed");

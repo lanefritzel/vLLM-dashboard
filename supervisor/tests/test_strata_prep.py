@@ -323,3 +323,93 @@ def test_run_prep_emits_heartbeats_for_a_slow_tool(tmp_path: Path, monkeypatch) 
 
     elapsed_values = [s["elapsed_seconds"] for s in steps if s["step"] == "packing"]
     assert len(elapsed_values) >= 2  # the initial 0 plus at least one real heartbeat
+
+
+def test_wants_mtp_reads_the_recipes_drafting_value() -> None:
+    # Only the literal "mtp" turns Qwen4's draft layer on (confirmed from runner.py's own
+    # resolution) -- "auto"/"on" are valid --drafting values for other engines but a no-op here.
+    assert strata_prep.wants_mtp("mtp") is True
+    assert strata_prep.wants_mtp("MTP") is True
+    assert strata_prep.wants_mtp("auto") is False
+    assert strata_prep.wants_mtp("on") is False
+    assert strata_prep.wants_mtp("off") is False
+    assert strata_prep.wants_mtp(None) is False
+    assert strata_prep.wants_mtp("") is False
+
+
+def test_needs_mtp_is_true_until_dense_bin_exists(tmp_path: Path) -> None:
+    data_dir = tmp_path
+    assert strata_prep.needs_mtp(str(data_dir)) is True
+
+    rt_dir = strata_prep.mtp_rt_dir(str(data_dir))
+    rt_dir.mkdir(parents=True)
+    (rt_dir / "dense.bin").write_bytes(b"rt")
+    assert strata_prep.needs_mtp(str(data_dir)) is False
+
+
+def test_run_mtp_runs_all_four_tools_in_order_and_cleans_up_the_work_dir(tmp_path: Path, monkeypatch) -> None:
+    data_dir = tmp_path / "data"
+
+    fetch_tool = _fake_tool(tmp_path, "fake_mtp_fetch.py", """\
+        import argparse, pathlib
+        p = argparse.ArgumentParser()
+        p.add_argument("cmd"); p.add_argument("--out"); p.add_argument("--repo", default=None)
+        a = p.parse_args()
+        assert a.repo and a.repo.startswith("https://huggingface.co/Qwen/Qwen4-35B-A3B/resolve/")
+        if a.cmd == "fetch":
+            (pathlib.Path(a.out) / "mtp-manifest.json").write_text("{}")
+        """)
+    pack_tool = _fake_tool(tmp_path, "fake_mtp_pack.py", """\
+        import argparse, pathlib
+        p = argparse.ArgumentParser()
+        p.add_argument("--src"); p.add_argument("--experts"); p.add_argument("--out")
+        a = p.parse_args()
+        assert a.experts == "q8_0"
+        assert (pathlib.Path(a.src) / "mtp-manifest.json").is_file()
+        pathlib.Path(a.out).write_bytes(b"packed")
+        """)
+    rt_tool = _fake_tool(tmp_path, "fake_mtp_rt.py", """\
+        import argparse, pathlib
+        p = argparse.ArgumentParser()
+        p.add_argument("--gguf"); p.add_argument("--out")
+        a = p.parse_args()
+        assert pathlib.Path(a.gguf).read_bytes() == b"packed"
+        out = pathlib.Path(a.out)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "dense.bin").write_bytes(b"rt")
+        (out / "experts.bin").write_bytes(b"rt-experts")
+        """)
+    monkeypatch.setattr(strata_prep, "MTP_FETCH_TOOL", fetch_tool)
+    monkeypatch.setattr(strata_prep, "MTP_PACK_TOOL", pack_tool)
+    monkeypatch.setattr(strata_prep, "MTP_RT_TOOL", rt_tool)
+
+    steps: list[dict] = []
+    run(strata_prep.run_mtp(str(data_dir), record=steps.append, heartbeat_seconds=0.05))
+
+    rt_dir = strata_prep.mtp_rt_dir(str(data_dir))
+    assert (rt_dir / "dense.bin").read_bytes() == b"rt"
+    assert not (strata_prep.qwen4_models_dir(str(data_dir)) / "mtp-work").exists()
+    step_names = [s["step"] for s in steps]
+    assert step_names[0] == "fetching_drafter"
+    assert "verifying_drafter" in step_names
+    assert "packing_drafter" in step_names
+    assert "building_drafter_runtime" in step_names
+
+
+def test_run_mtp_raises_and_still_cleans_up_the_work_dir_on_failure(tmp_path: Path, monkeypatch) -> None:
+    data_dir = tmp_path / "data"
+
+    fetch_tool = _fake_tool(tmp_path, "fake_mtp_fetch_fails.py", """\
+        import sys
+        print("the network is unreachable")
+        sys.exit(5)
+        """)
+    monkeypatch.setattr(strata_prep, "MTP_FETCH_TOOL", fetch_tool)
+
+    try:
+        run(strata_prep.run_mtp(str(data_dir), record=lambda d: None, heartbeat_seconds=0.05))
+        assert False, "expected PrepFailedError"
+    except strata_prep.PrepFailedError as exc:
+        assert "the network is unreachable" in str(exc)
+
+    assert not (strata_prep.qwen4_models_dir(str(data_dir)) / "mtp-work").exists()
