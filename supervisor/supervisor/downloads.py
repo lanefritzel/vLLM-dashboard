@@ -136,21 +136,57 @@ class HfClient:
     ) -> str:
         from huggingface_hub import hf_hub_download
 
-        # huggingface_hub's own resume (.incomplete + etag metadata, doc
-        # 6) handles a file that's only partially there on disk already.
-        # It doesn't expose a byte-level progress callback, so progress_cb
-        # only gets one lump-sum call here, after the file is fully on
-        # disk -- DownloadManager's files_done/total_bytes counts still
-        # end up correct, just without fine-grained mid-file progress for
-        # THIS client (FakeHfClient, used in tests, reports byte-level
-        # chunks instead, for the "monotonic progress_pct mid-download"
-        # DoD bullet).
+        # huggingface_hub's own resume (.incomplete + etag metadata, doc 6)
+        # handles a file that's only partially there on disk already. It
+        # doesn't expose a byte-level progress callback (its own tqdm bar is
+        # internal, not a public hook), so progress is measured here instead
+        # by polling dest_dir's actual on-disk growth -- this counts the
+        # .incomplete blob huggingface_hub writes while downloading, same
+        # bytes the real `hf` CLI's own progress bar is driven by. Baselined
+        # against dest_dir's size at start, not 0, so an earlier file already
+        # finished in this same dest_dir (multi-quant selection) is never
+        # double-counted into this file's own delta.
+        dest_path = Path(dest_dir)
+
+        def _dir_size() -> int:
+            return sum(p.stat().st_size for p in dest_path.rglob("*") if p.is_file())
+
+        stop_event = threading.Event()
+        watcher: Optional[threading.Thread] = None
+        last_total = _dir_size() if progress_cb else 0
+
+        if progress_cb:
+            def _poll() -> None:
+                nonlocal last_total
+                while not stop_event.wait(1.0):
+                    try:
+                        total = _dir_size()
+                    except OSError:
+                        continue
+                    delta = total - last_total
+                    if delta > 0:
+                        progress_cb(delta)
+                        last_total = total
+
+            watcher = threading.Thread(target=_poll, daemon=True)
+            watcher.start()
+
         try:
             path = hf_hub_download(repo_id, filename, local_dir=dest_dir, token=self._token)
         except Exception as exc:
             raise HfRepoError(f"download failed for {filename}: {exc}") from exc
+        finally:
+            if watcher is not None:
+                stop_event.set()
+                watcher.join(timeout=5)
+
         if progress_cb:
-            progress_cb(Path(path).stat().st_size)
+            # Final reconcile: the renamed-into-place file plus the watcher's
+            # last poll can leave a small remainder uncounted.
+            final_total = _dir_size()
+            delta = final_total - last_total
+            if delta > 0:
+                progress_cb(delta)
         return path
 
 

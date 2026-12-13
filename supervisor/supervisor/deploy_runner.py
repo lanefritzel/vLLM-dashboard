@@ -30,6 +30,7 @@ from .gpu_backend import GpuBackend, GpuInfo, detect_backend
 from .log_store import DeploymentArchive
 from .process_manager import ProcessManager
 from .smoke_test import SmokeResult, resolve_smoke_config, run_smoke_test
+from .strata_prep import QWEN4_FAMILY, PrepFailedError, ensure_qwen4_ple_shard_name, needs_prep, run_prep
 from .engines import (
     STRATA,
     VLLM,
@@ -373,6 +374,53 @@ class DeployRunner:
         except asyncio.CancelledError:
             pass
 
+    async def _ensure_strata_pack(self, deployment_id: str, argv: list[str]) -> bool:
+        """Strata-on-Intel-Arc-in-Docker only (S4.x): builds the model's pack automatically the
+        first time a given model+quant is deployed, instead of requiring an operator to run
+        qwen4_split_gguf.py/iq_pack.py by hand (see strata_prep.py's own doc comment for why
+        this is needed at all inside a container). A no-op past the first deploy of any given
+        model+quant -- needs_prep() says the pack already exists and this returns immediately.
+
+        Runs right here, before "starting" and before the child is spawned: this is the one
+        place the resolved argv (model-path, quant, family, data-dir, all already emitted by
+        StrataArgBuilder) is available with no re-derivation or guessing of its own.
+        """
+        model_path = extract_value(argv, "--model-path")
+        quant = extract_value(argv, "--model")
+        family = extract_value(argv, "--family")
+        data_dir = extract_value(argv, "--data-dir")
+        if not (model_path and quant and family and data_dir):
+            # Nothing to prepare without all four -- Strata's own launch reports whatever is
+            # actually missing (e.g. no StrataQuant set on the model at all).
+            return True
+
+        # Always, not just on a first prep: this is a cheap, idempotent symlink fix (see its own
+        # doc comment) for a Strata quirk unrelated to whether the trunk/pack already exist --
+        # confirmed live, swapping straight to UD-IQ4_XS after UD-Q4_K_XL was already prepared.
+        if family == QWEN4_FAMILY:
+            ensure_qwen4_ple_shard_name(model_path, quant)
+
+        if not needs_prep(model_path, data_dir, family, quant):
+            return True
+
+        def _record_progress(detail: dict) -> None:
+            self._record(deployment_id, "preparing_weights", detail)
+
+        try:
+            await run_prep(model_path, family, quant, data_dir, record=_record_progress)
+            return True
+        except PrepFailedError as exc:
+            report = FailureReport(reason="prep_failed", exit_code=None, log_tail=str(exc))
+            self._last_failure_report = report
+            self._record(deployment_id, "failed", report.to_dict())
+            self._push_report(deployment_id, report)
+            state = self._state_store.load() or SupervisorState()
+            state.last_argv = argv
+            state.last_run_outcome = "failed"
+            state.last_failure_report = report.to_dict()
+            self._state_store.save(state)
+            return False
+
     async def _watch_startup(
         self, deployment_id: str, port: int, max_wait: float, cancel_event: Optional[threading.Event] = None,
     ) -> float:
@@ -505,6 +553,10 @@ class DeployRunner:
                     await asyncio.to_thread(self._process_manager.stop, graceful_timeout)
                 self._record(deployment_id, "releasing_gpu")
                 vram_still_in_use = await asyncio.to_thread(self._wait_for_gpu_release, before_gpu)
+
+            if self._engine == STRATA and self._gpu_backend.vendor == "intel":
+                if not await self._ensure_strata_pack(deployment_id, argv):
+                    return False
 
             self._record(deployment_id, "starting")
             await asyncio.to_thread(self._process_manager.spawn, argv, env)

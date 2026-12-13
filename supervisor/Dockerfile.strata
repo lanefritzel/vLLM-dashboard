@@ -19,18 +19,29 @@
 # confirmed via a real pull). Pin by digest and re-run this comment's own hand test (S4 doc
 # section 13) before this image is used for anything but the hand run itself.
 #
-# 0.2.17, not a newer tag (confirmed live on tes.home, 2026-12-03): every tag from 0.2.18
-# onward ships a broken engine for this card -- confirmed starting at engine 0.1.72 (tag
-# 0.2.20 through at least 0.2.24), which fails `strata --version` itself with a dynamic-
-# linker `symbol lookup error: undefined symbol: , version`, both inside this image AND
-# run bare-metal on the host via `strata components update` (which auto-rolled back on
-# its own failed test-start). Engine 0.1.63, the version actually proven working on this
-# Arc Pro B70 (the host's own long-running install), is what tag 0.2.17 bundles -- checked
-# directly, not assumed: 0.2.16->0.1.62, 0.2.17->0.1.63, 0.2.18->0.1.64, 0.2.19->0.1.65,
-# 0.2.20->0.1.66, 0.2.21->0.1.67, 0.2.22->0.1.69, 0.2.24->0.1.72. Re-check this mapping
-# (ls /opt/strata/components/engine/ inside each candidate tag) before ever moving off
-# 0.2.17 -- a newer `strata`/control version does not imply a newer, or working, engine.
-ARG BASE_IMAGE=ghcr.io/niko1221/strata:0.2.17-sycl
+# UPDATE (2026-12-12): bumped from 0.2.17 to 0.2.28 -- Qwen4-35B-A3B needs an engine that
+# understands its architecture (qwen4_moe), which only exists from engine 0.1.69+ (Strata
+# 0.2.26+), per the owner's own Qwen4-on-the-B70 KB article. 0.2.18 through 0.2.24 (engine
+# 0.1.64-0.1.72) were confirmed broken on this card below (dynamic-linker symbol lookup
+# error) -- that is NOT disproven here, it just no longer matters: 0.2.28 is past that
+# broken range, and is the exact version the owner's own native `strata` CLI on tes.home
+# was updated to and confirmed live-serving Qwen4 with (`strata --version` ->
+# "0.2.28 (build 0.1.75.1)"; `ls ~/.local/share/strata/components/engine/` on tes.home
+# shows both the old 0.1.63 and the new 0.1.73 installed side by side). Picking 0.2.28
+# specifically, not a later tag, matches that native install exactly rather than assuming
+# a newer tag is equally safe -- re-verify against the live host before ever moving past it.
+#
+# Original note this replaces, kept for history: 0.2.17 was pinned (confirmed live on
+# tes.home, 2026-12-03) after 0.2.18 onward broke `strata --version` itself at engine
+# 0.1.72 (tag 0.2.20 through at least 0.2.24) with a dynamic-linker `symbol lookup error:
+# undefined symbol: , version`, both inside this image AND run bare-metal on the host via
+# `strata components update` (which auto-rolled back on its own failed test-start). Engine
+# version mapping checked directly, not assumed: 0.2.16->0.1.62, 0.2.17->0.1.63,
+# 0.2.18->0.1.64, 0.2.19->0.1.65, 0.2.20->0.1.66, 0.2.21->0.1.67, 0.2.22->0.1.69,
+# 0.2.24->0.1.72, 0.2.28->0.1.73 (this last pairing re-confirmed 2026-12-12). Re-check this
+# mapping (ls /opt/strata/components/engine/ inside each candidate tag) before ever moving
+# off 0.2.28 -- a newer `strata`/control version does not imply a newer, or working, engine.
+ARG BASE_IMAGE=ghcr.io/niko1221/strata:0.2.28-sycl
 FROM ${BASE_IMAGE}
 
 # UNCONFIRMED (flag for the S4.1 hand run, same honesty convention as the rest of this plan):
@@ -44,8 +55,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m venv /opt/venv
 
-COPY requirements.txt /app/requirements.txt
-RUN /opt/venv/bin/pip install --no-cache-dir -r /app/requirements.txt
+COPY requirements.txt requirements-strata.txt /app/
+RUN /opt/venv/bin/pip install --no-cache-dir -r /app/requirements.txt -r /app/requirements-strata.txt
 
 COPY entrypoint.sh /entrypoint.sh
 COPY supervisor.py /app/supervisor.py

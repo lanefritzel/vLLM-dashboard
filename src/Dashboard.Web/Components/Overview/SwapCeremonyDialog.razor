@@ -178,6 +178,12 @@
     {
         ("stopping", "Stop old process"), // key = the supervisor's own state name
         ("releasing_gpu", "Release GPU"),
+        // Strata-on-Intel-Arc only (S4.x): a one-time build of this model+quant's "pack" the
+        // engine needs before it can load on this card -- see strata_prep.py's own doc comment.
+        // Every other engine, and every Strata deploy after the first for a given model+quant,
+        // never gets an event for this key at all -- same as "stopping"/"releasing_gpu" above,
+        // it's just marked Done the moment a later step's event arrives (StepState's own rule).
+        ("preparing_weights", "Prepare weights for this card"),
         ("starting", "Start new process"),
         ("loading", "Load weights"),
         ("warming_up", "Warm up engine"),
@@ -391,11 +397,11 @@
 
     /// <summary>What vLLM itself reported for a start-up phase (supervisor's startup_phases.py):
     /// the shard-bar percentage while weights load, CUDA-graph capture progress, and a short note.</summary>
-    private sealed record PhaseInfo(int? Pct, string? Shards, int? GraphsPct, string? Note);
+    private sealed record PhaseInfo(int? Pct, string? Shards, int? GraphsPct, string? Note, string? Step, int? ElapsedSeconds);
 
     private readonly Dictionary<string, PhaseInfo> _phaseInfo = new();
 
-    private static bool IsPhaseState(string state) => state is "starting" or "loading" or "warming_up";
+    private static bool IsPhaseState(string state) => state is "starting" or "loading" or "warming_up" or "preparing_weights";
 
     private static PhaseInfo? ParsePhaseInfo(string? detailJson)
     {
@@ -406,10 +412,19 @@
             if (el.ValueKind != System.Text.Json.JsonValueKind.Object) return null;
             int? Int(string name) => el.TryGetProperty(name, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.Number ? v.GetInt32() : null;
             string? Str(string name) => el.TryGetProperty(name, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String ? v.GetString() : null;
-            return new PhaseInfo(Int("weights_pct"), Str("shards"), Int("graphs_pct"), Str("note"));
+            return new PhaseInfo(Int("weights_pct"), Str("shards"), Int("graphs_pct"), Str("note"), Str("step"), Int("elapsed_seconds"));
         }
         catch { return null; }
     }
+
+    /// <summary>strata_prep.py's own step names -> plain English (the only two it ever sends --
+    /// see its run_prep's doc comment).</summary>
+    private static string PrepStepLabel(string step) => step switch
+    {
+        "splitting_trunk" => "rewriting the model file this card needs",
+        "packing" => "packing the weights for this card",
+        _ => step,
+    };
 
     private string StepSuffix(string key, StepStatus status)
     {
@@ -421,6 +436,11 @@
             if (info.Shards is { } shards) parts.Add($"shard {shards}");
         }
         if (key == "warming_up" && info.GraphsPct is { } g) parts.Add($"CUDA graphs {g}%");
+        if (key == "preparing_weights")
+        {
+            if (info.Step is { } step) parts.Add(PrepStepLabel(step));
+            if (info.ElapsedSeconds is { } s) parts.Add($"{s}s elapsed");
+        }
         if (info.Note is { } note) parts.Add(note);
         return parts.Count == 0 ? "" : " — " + string.Join(" · ", parts);
     }
