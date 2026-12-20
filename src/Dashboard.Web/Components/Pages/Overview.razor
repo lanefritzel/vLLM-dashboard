@@ -61,6 +61,17 @@
     </div>
 }
 
+@if (_otherEngines.Count > 0)
+{
+    <div class="ui-toolbar" style="margin-bottom: var(--ui-space-3);">
+        <Chip Variant="warning" Static="true">⚠ Also active elsewhere:</Chip>
+        @foreach (var o in _otherEngines)
+        {
+            <Chip Static="true">@o.ServerLabel: @(o.Kind == OtherEngineKind.Unreachable ? "unreachable" : o.ModelLabel)</Chip>
+        }
+    </div>
+}
+
 @if (_onboarding is { ShouldShow: true })
 {
     <div class="card mb-3" style="border-left: 3px solid var(--ui-info);">
@@ -291,6 +302,20 @@ else
     private Instance? _instance;
     private bool _restoredSelectedServer;
 
+    /// <summary>Every OTHER registered server (not the one selected above) that's
+    /// actually live right now -- live supervisor status only, never the DB's own
+    /// "active deployment" bookkeeping, which can go stale if a container was
+    /// stopped/crashed outside the dashboard. A server that doesn't answer is shown
+    /// as unreachable rather than silently omitted or guessed from the DB -- the
+    /// whole point of this is never showing confidently wrong information. An idle
+    /// server (reachable, nothing loaded) isn't listed at all, so the common case
+    /// (nothing else running) stays clutter-free.</summary>
+    private List<OtherEngineStatus> _otherEngines = new();
+
+    private enum OtherEngineKind { Serving, Unreachable }
+
+    private sealed record OtherEngineStatus(string ServerLabel, OtherEngineKind Kind, string ModelLabel);
+
     /// <summary>The Peak/Avg/Low stat cards sit between Throughput and KV cache by page-specific
     /// design (they're generation-throughput history, not registered widgets), so those two are
     /// looked up by key rather than rendered from a plain loop; the expanded chart grid below has
@@ -482,6 +507,64 @@ else
         _models = (await Models.ListByServerAsync(_selectedServerId)).ToList();
         _recipes = (await Recipes.ListByServerAsync(_selectedServerId)).ToList();
         await LoadInstanceScopedDataAsync();
+
+        // Fire-and-forget: other servers may be slow/unreachable, and this banner
+        // shouldn't hold up the page the selected server's own data already loaded for.
+        _ = RefreshOtherEnginesAsync(_selectedServerId);
+    }
+
+    private async Task RefreshOtherEnginesAsync(int excludeServerId)
+    {
+        var others = _servers.Where(s => s.Id != excludeServerId).ToList();
+        var results = await Task.WhenAll(others.Select(s => CheckOtherEngineAsync(s)));
+        var found = results.Where(r => r is not null).Select(r => r!).ToList();
+
+        // The selected server may have changed while these were in flight -- drop a
+        // late-arriving batch for a server that's no longer excluded/selected.
+        if (excludeServerId != _selectedServerId) return;
+
+        _otherEngines = found;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task<OtherEngineStatus?> CheckOtherEngineAsync(Server server)
+    {
+        Instance? instance;
+        try
+        {
+            instance = (await Instances.ListByServerAsync(server.Id)).FirstOrDefault(i => i.AdminUrl is not null);
+        }
+        catch
+        {
+            return null; // Can't even look up its instance -- say nothing rather than guess.
+        }
+        if (instance?.AdminUrl is null) return null; // Not registered yet -- nothing to flag.
+
+        SupervisorStatus status;
+        try
+        {
+            status = await SupervisorClient.GetStatusAsync(instance.AdminUrl);
+        }
+        catch
+        {
+            return new OtherEngineStatus(server.Label, OtherEngineKind.Unreachable, "");
+        }
+        if (status.Child is null) return null; // Reachable, idle -- not worth flagging.
+
+        string modelLabel = "serving (unknown model)";
+        try
+        {
+            // ModelName is frozen on the Deployment row at deploy time (same reason the
+            // Deployments grid still shows a name after the model itself is edited/deleted) --
+            // no separate Models lookup needed, and nothing to go stale here either.
+            var deployment = await Deployments.GetActiveAsync(instance.Id);
+            if (deployment is { ModelName.Length: > 0 }) modelLabel = deployment.ModelName;
+        }
+        catch
+        {
+            // Best-effort name only -- a live Child is already enough to flag this server.
+        }
+        return new OtherEngineStatus(server.Label, OtherEngineKind.Serving, modelLabel);
     }
 
     private async Task LoadInstanceScopedDataAsync()

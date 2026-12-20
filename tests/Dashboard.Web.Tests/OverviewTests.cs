@@ -2,6 +2,7 @@ using System.Text.Json;
 using Bunit;
 using Dashboard.Core.Abstractions;
 using Dashboard.Core.Models;
+using Dashboard.Core.Supervisor;
 using Dashboard.Infrastructure.Persistence.V2;
 using Dashboard.Infrastructure.Visualizer;
 using Dashboard.Web.Components.Pages;
@@ -22,20 +23,22 @@ public class OverviewTests : BunitContext
 
     private IRenderedComponent<Overview> RenderOverview(
         SourceType engine, Instance? instanceOverride = null, IHttpClientFactory? httpClientFactory = null,
-        IDeploymentService? deploymentService = null, IMetricsWidgetCatalog? widgetCatalog = null)
+        IDeploymentService? deploymentService = null, IMetricsWidgetCatalog? widgetCatalog = null,
+        IServerService? serverService = null, IInstanceService? instanceService = null,
+        ISupervisorClient? supervisorClient = null, IModelService? modelService = null)
     {
-        Services.AddSingleton(ProxyStub.Create<IServerService>(h =>
+        Services.AddSingleton(serverService ?? ProxyStub.Create<IServerService>(h =>
             h["ListAsync"] = _ => Task.FromResult<IReadOnlyList<Server>>([new Server { Id = 1, Label = "s" }])));
-        Services.AddSingleton(ProxyStub.Create<IInstanceService>(h =>
+        Services.AddSingleton(instanceService ?? ProxyStub.Create<IInstanceService>(h =>
             h["ListByServerAsync"] = _ => Task.FromResult<IReadOnlyList<Instance>>([instanceOverride ?? MakeInstance(engine)])));
-        Services.AddSingleton(ProxyStub.Create<IModelService>(h =>
+        Services.AddSingleton(modelService ?? ProxyStub.Create<IModelService>(h =>
             h["ListByServerAsync"] = _ => Task.FromResult<IReadOnlyList<Model>>([])));
         Services.AddSingleton(ProxyStub.Create<IRecipeService>(h =>
             h["ListByServerAsync"] = _ => Task.FromResult<IReadOnlyList<Recipe>>([])));
         Services.AddSingleton(deploymentService ?? ProxyStub.Create<IDeploymentService>(h =>
             h["ListByInstanceAsync"] = _ => Task.FromResult<IReadOnlyList<Deployment>>([])));
         Services.AddSingleton(ProxyStub.Create<ISwapService>());
-        Services.AddSingleton(ProxyStub.Create<ISupervisorClient>());
+        Services.AddSingleton(supervisorClient ?? ProxyStub.Create<ISupervisorClient>());
         Services.AddSingleton(ProxyStub.Create<IDialogService>());
         Services.AddSingleton(ProxyStub.Create<IOnboardingService>(h =>
             h["GetStatusAsync"] = _ => Task.FromResult(new OnboardingStatus
@@ -209,5 +212,85 @@ public class OverviewTests : BunitContext
 
         Assert.DoesNotContain("Generating", cut.Markup);
         Assert.DoesNotContain("Idle", cut.Markup);
+    }
+
+    private static Server[] TwoServers() => [new Server { Id = 1, Label = "s" }, new Server { Id = 2, Label = "other-server" }];
+
+    private static Instance OtherInstance(string? adminUrl = "http://other-admin") =>
+        new() { Id = 2, ServerId = 2, Label = "o", ProxySlug = "o", Engine = SourceType.Strata.ToStorage(), AdminUrl = adminUrl, Port = 8086 };
+
+    private IInstanceService TwoServerInstances() => ProxyStub.Create<IInstanceService>(h =>
+        h["ListByServerAsync"] = args => (int)args[0]! == 1
+            ? Task.FromResult<IReadOnlyList<Instance>>([MakeInstance(SourceType.Vllm)])
+            : Task.FromResult<IReadOnlyList<Instance>>([OtherInstance()]));
+
+    /// <summary>The banner's whole reason to exist (doc discussion): a model loaded on a
+    /// DIFFERENT server than the one selected must still show up here, so switching the
+    /// dropdown can never silently hide a live engine elsewhere.</summary>
+    [Fact]
+    public async Task OtherServer_ActuallyServing_ShowsItsModelInTheBanner()
+    {
+        var supervisorClient = ProxyStub.Create<ISupervisorClient>(h =>
+            h["GetStatusAsync"] = _ => Task.FromResult(new SupervisorStatus
+            {
+                State = "ready", Child = new SupervisorChildInfo { Argv = ["strata", "launch"] },
+            }));
+        var deploymentService = ProxyStub.Create<IDeploymentService>(h =>
+        {
+            h["ListByInstanceAsync"] = _ => Task.FromResult<IReadOnlyList<Deployment>>([]);
+            h["GetActiveAsync"] = args => (int)args[0]! == 2
+                ? Task.FromResult<Deployment?>(new Deployment { Id = 5, InstanceId = 2, Status = "active", ModelName = "other-model", RecipeName = "r", StartedAt = DateTime.UtcNow })
+                : Task.FromResult<Deployment?>(null);
+        });
+
+        var cut = RenderOverview(SourceType.Vllm,
+            serverService: ProxyStub.Create<IServerService>(h => h["ListAsync"] = _ => Task.FromResult<IReadOnlyList<Server>>(TwoServers())),
+            instanceService: TwoServerInstances(), supervisorClient: supervisorClient, deploymentService: deploymentService);
+
+        cut.WaitForAssertion(() => Assert.Contains("other-model", cut.Markup));
+        Assert.Contains("Also active elsewhere", cut.Markup);
+    }
+
+    /// <summary>Live status only, never the DB's own "active deployment" bookkeeping (doc
+    /// discussion): a server that doesn't answer is shown as unreachable rather than silently
+    /// omitted or guessed from the DB -- showing nothing would be confidently wrong, not neutral.</summary>
+    [Fact]
+    public async Task OtherServer_Unreachable_ShowsUnreachable_NotTheDbsStaleIdea()
+    {
+        var supervisorClient = ProxyStub.Create<ISupervisorClient>(h =>
+            h["GetStatusAsync"] = _ => throw new HttpRequestException("connection refused"));
+        var deploymentService = ProxyStub.Create<IDeploymentService>(h =>
+        {
+            h["ListByInstanceAsync"] = _ => Task.FromResult<IReadOnlyList<Deployment>>([]);
+            // The DB still thinks the other server is serving something -- must NOT leak through.
+            h["GetActiveAsync"] = args => (int)args[0]! == 2
+                ? Task.FromResult<Deployment?>(new Deployment { Id = 5, InstanceId = 2, Status = "active", ModelName = "stale-model", RecipeName = "r", StartedAt = DateTime.UtcNow })
+                : Task.FromResult<Deployment?>(null);
+        });
+
+        var cut = RenderOverview(SourceType.Vllm,
+            serverService: ProxyStub.Create<IServerService>(h => h["ListAsync"] = _ => Task.FromResult<IReadOnlyList<Server>>(TwoServers())),
+            instanceService: TwoServerInstances(), supervisorClient: supervisorClient, deploymentService: deploymentService);
+
+        cut.WaitForAssertion(() => Assert.Contains("unreachable", cut.Markup));
+        Assert.DoesNotContain("stale-model", cut.Markup);
+    }
+
+    /// <summary>The common case -- nothing else running -- must stay clutter-free: no banner
+    /// at all, not an empty one.</summary>
+    [Fact]
+    public async Task OtherServer_ReachableButIdle_NoBannerAtAll()
+    {
+        var supervisorClient = ProxyStub.Create<ISupervisorClient>(h =>
+            h["GetStatusAsync"] = _ => Task.FromResult(new SupervisorStatus { State = "idle", Child = null }));
+
+        var cut = RenderOverview(SourceType.Vllm,
+            serverService: ProxyStub.Create<IServerService>(h => h["ListAsync"] = _ => Task.FromResult<IReadOnlyList<Server>>(TwoServers())),
+            instanceService: TwoServerInstances(), supervisorClient: supervisorClient);
+
+        // Give the fire-and-forget other-engines check a chance to complete before asserting absence.
+        await Task.Delay(50);
+        cut.Render();
+        Assert.DoesNotContain("Also active elsewhere", cut.Markup);
     }
 }
