@@ -3,8 +3,9 @@
 [![Docker Hub](https://img.shields.io/docker/v/lanedfritz/vllm-dashboard?sort=semver)](https://hub.docker.com/r/lanedfritz/vllm-dashboard)
 
 A self-hosted dashboard for monitoring and controlling one or more
-[vLLM](https://github.com/vllm-project/vllm) or
-[llama.cpp](https://github.com/ggml-org/llama.cpp) inference servers on your
+[vLLM](https://github.com/vllm-project/vllm),
+[llama.cpp](https://github.com/ggml-org/llama.cpp), or
+[Strata](https://github.com/Niko1221/Strata) inference servers on your
 own network — live metrics, historical usage, a curated model/recipe
 catalog, one-click model swapping with a live progress view, and a
 transparent OpenAI-compatible proxy in front of it all.
@@ -17,7 +18,9 @@ whatever was requested.
 > **GPU support:** live-tested end-to-end on both **Intel** (`intel/llm-scaler-vllm`,
 > raw `/dev/dri`) and **NVIDIA** (RTX 3060, Container Toolkit, GPU reservation)
 > hosts, vLLM and llama.cpp both. Process lifecycle, health checks, and the
-> proxy are vendor-agnostic.
+> proxy are vendor-agnostic. **Strata support is experimental** — live-tested
+> only on a single Intel Arc Pro B70 host, GGUF models only; see
+> [Strata hosts](#strata-hosts).
 
 ## Architecture
 
@@ -39,15 +42,15 @@ This image is **one piece of a small stack**, not a single-container app:
   published to Docker Hub.
 - **Supervisor** — a small Python sidecar that runs *alongside* the inference
   engine on each GPU machine, starting/stopping/health-checking its process on
-  the dashboard's behalf. Each instance picks its engine (vLLM or llama.cpp)
-  per recipe. It's built, not pulled: the Compose stack below builds it from
-  this repo's `supervisor/` directory, layered onto whatever base image
+  the dashboard's behalf. Each instance picks its engine (vLLM, llama.cpp, or
+  Strata) per recipe. It's built, not pulled: the Compose stack below builds it
+  from this repo's `supervisor/` directory, layered onto whatever base image
   matches your hardware and engine (`supervisor/Dockerfile` for vLLM,
-  `supervisor/Dockerfile.llamacpp` for llama.cpp). `docker compose up -d
-  --build` handles the clone and build; no separate image needed. Its admin
-  API binds to loopback only, so the dashboard reaches it over `127.0.0.1` on
-  a shared network namespace (`network_mode: host`) rather than any
-  token/network-exposed auth.
+  `supervisor/Dockerfile.llamacpp` for llama.cpp, `supervisor/Dockerfile.strata`
+  for Strata). `docker compose up -d --build` handles the clone and build; no
+  separate image needed. Its admin API binds to loopback only, so the dashboard
+  reaches it over `127.0.0.1` on a shared network namespace (`network_mode:
+  host`) rather than any token/network-exposed auth.
 - **Visualizer plugin** (vLLM supervisor image only) — a vLLM plugin that
   loads itself, serving a small activity summary on loopback port `9998`; the
   dashboard connects only while the Neuron map is open. Nothing to deploy
@@ -77,6 +80,14 @@ mid-generation can queue behind it and read back an inflated tok/s next time.
 Instead, the proxy sets `timings_per_token` on every request and reads
 throughput/KV% straight from each streamed chunk — the engine's own live
 numbers, not a sampled approximation.
+
+**Strata** is a third engine option, documented separately below (see
+[Strata hosts](#strata-hosts)) rather than added to the table above. It
+answers its own Prometheus-format `/metrics` (scraped the same way vLLM's
+is), plus `/v1/status` and `/props` for VRAM/loaded-model/catalog info — but
+it has no Neuron map, and GPU offload isn't a dial at all (Strata manages
+VRAM and KV placement itself; see its `Context`/`Drafting`/KV-cache fields
+in the [example recipe](#example-strata-recipe) instead).
 
 ## Features
 
@@ -305,6 +316,57 @@ show that engine's own fields (context size, GPU layer offload) instead of
 vLLM's. There's no Neuron map for llama.cpp instances — see
 [Engine differences](#engine-differences).
 
+### Strata hosts
+
+[Strata](https://github.com/Niko1221/Strata) is a third engine option,
+GGUF-focused with its own built-in speculative decoding (MTP). **Experimental**
+— live-tested on a single Intel Arc Pro B70 host only; the points below are
+real, open caveats, not boilerplate:
+
+- The base image is pinned by tag (`ghcr.io/niko1221/strata:0.2.28-sycl`), not
+  by digest like the NVIDIA and llama.cpp bases are — re-verify the engine
+  version this tag maps to before moving off it (`supervisor/Dockerfile.strata`
+  has the full version-compatibility history; several tags in between ship a
+  broken engine binary on this card).
+- Stop behavior is unconfirmed: Strata's own stock container entrypoint traps
+  `SIGTERM` to run `strata launch --stop`, a distinct call it says is needed to
+  release GPU memory cleanly. This image replaces that entrypoint with the
+  same plain `SIGTERM`-then-`SIGKILL` every other engine uses, which has not
+  been measured against the stock image's own stop path for VRAM left behind.
+- Only `--context`, `--drafting`, and MTP fallback (`--mtp`) are modeled as
+  typed recipe fields today. `--kv` (KV cache format), `--access`,
+  `--parallel`, and `--vision` are real `strata launch` flags with no
+  dedicated UI field yet — set them through **Extra args**, same escape hatch
+  vLLM/llama.cpp recipes already use for flags without a typed field. Strata's
+  own default for `--access` is loopback-only (`local`), so a recipe that
+  needs LAN access must set `access` = `lan` explicitly.
+- No `--parallel` is set by default, so concurrent requests queue rather than
+  run side by side — fine for single-user use, worth knowing before pointing
+  multiple clients at the same instance.
+
+```yaml
+  supervisor:
+    build:
+      context: https://github.com/lanefritzel/vLLM-dashboard.git#main:supervisor
+      dockerfile: Dockerfile.strata
+    restart: unless-stopped
+    network_mode: host
+    devices:
+      - /dev/dri
+    volumes:
+      - /path/to/your/gguf-models:/models
+      - supervisor-state:/state
+    environment:
+      ADMIN_PORT: "18001"
+      DASHBOARD_EVENT_URL: "http://127.0.0.1:8080/internal/supervisor-events"
+```
+
+Pick **Strata** as the engine when creating a recipe for an instance on this
+server — the recipe editor adapts to Strata's own dial set (model alias,
+sampling, context, drafting, lifecycle/idle-unload). See
+[example Strata recipe](#example-strata-recipe) below for a real working
+config, including the Extra args needed to fill the gaps above.
+
 ## Configuration
 
 | Variable | Required | Description |
@@ -430,6 +492,23 @@ utilization, dtype, or block size, since those are vLLM-specific:
 | Extra args | any other `llama-server` flag, e.g. `flash-attn` (blank value — boolean flag) |
 
 `--metrics` and a free port are added automatically; you don't set them.
+
+### Example Strata recipe
+
+A real, live-verified config — Qwen4-35B-A3B (UD-Q4_K_XL GGUF) with MTP
+speculative decoding, on an Intel Arc Pro B70 (32 GB):
+
+| Field | Value |
+|---|---|
+| Context (`--context`) | `256k` |
+| Drafting (`--drafting`) | `MTP only` |
+| MTP fallback (`--mtp`) | left unset — the dashboard's own prep automation fetches and builds the draft-layer runtime the first time a recipe asks for `mtp` drafting, then points this at it automatically |
+| Extra args | `kv` = `int8` (Strata's own recommended format for this card/model — `fp16` works but costs twice the KV memory for no speed gain), `access` = `lan` (default is loopback-only) |
+
+This sustained 90-150+ tok/s decode (vs. ~65-73 tok/s with drafting off),
+70-80% of MTP's draft tokens accepted, across multi-hour agent sessions well
+past 150K tokens of context with no errors or memory growth. See
+[Strata hosts](#strata-hosts) for what's still rough around this engine.
 
 ### Known recipes
 

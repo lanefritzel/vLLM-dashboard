@@ -122,6 +122,15 @@ else
                     </div>
                 </UiField>
             </div>
+            <div class="col-md-12">
+                <UiField Label="Strata data dir" For="sv-strata-data-dir"
+                         Hint="Strata-only -- its own --data-dir (prep cache/packs), shared by every recipe on this server. Leave blank for non-Strata servers.">
+                    <div style="display:flex; gap: var(--ui-space-2);">
+                        <div style="flex:1;"><UiInput Id="sv-strata-data-dir" @bind-Value="_svStrataDataDir" Placeholder="/models/strata" /></div>
+                        <UiButton Variant="secondary" Size="sm" OnClick="@(() => _showStrataDataDirPicker = true)">Browse…</UiButton>
+                    </div>
+                </UiField>
+            </div>
         </form>
     </Dialog>
 }
@@ -131,6 +140,13 @@ else
     <FolderPickerDialog Title="Choose the models directory" StartPath="@_svModelsDir"
         OnSelected="@(path => { _svModelsDir = path; _showModelsDirPicker = false; })"
         OnCancelled="@(() => _showModelsDirPicker = false)" />
+}
+
+@if (_showStrataDataDirPicker)
+{
+    <FolderPickerDialog Title="Choose Strata's data dir" StartPath="@(string.IsNullOrWhiteSpace(_svStrataDataDir) ? _svModelsDir : _svStrataDataDir)"
+        OnSelected="@(path => { _svStrataDataDir = path; _showStrataDataDirPicker = false; })"
+        OnCancelled="@(() => _showStrataDataDirPicker = false)" />
 }
 
 @if (_editingInstance is not null)
@@ -251,6 +267,8 @@ else
     private int? _svGpuMemGb;
     private string _svModelsDir = "/models";
     private bool _showModelsDirPicker;
+    private string? _svStrataDataDir;
+    private bool _showStrataDataDirPicker;
 
     private Instance? _editingInstance;
     private int _editingInstanceServerId;
@@ -334,6 +352,7 @@ else
         _editingServer = new Server();
         _serverIsNew = true;
         _svLabel = ""; _svDockerHost = ""; _svGpuName = ""; _svGpuCount = 1; _svGpuMemGb = null; _svModelsDir = "/models";
+        _svStrataDataDir = null;
     }
 
     private void OpenEditServer(Server server)
@@ -346,6 +365,7 @@ else
         _svGpuCount = server.GpuCount;
         _svGpuMemGb = server.GpuMemGb;
         _svModelsDir = server.ModelsDir;
+        _svStrataDataDir = server.StrataDataDir;
     }
 
     private void CloseServerDialog() => _editingServer = null;
@@ -361,6 +381,7 @@ else
                 GpuName = string.IsNullOrWhiteSpace(_svGpuName) ? null : _svGpuName.Trim(),
                 GpuCount = Math.Max(1, _svGpuCount), GpuMemGb = _svGpuMemGb,
                 ModelsDir = _svModelsDir.Trim(),
+                StrataDataDir = string.IsNullOrWhiteSpace(_svStrataDataDir) ? null : _svStrataDataDir.Trim(),
             };
             if (_serverIsNew) await ServersSvc.CreateAsync(server);
             else await ServersSvc.UpdateAsync(server);

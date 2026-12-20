@@ -1044,6 +1044,9 @@ namespace Dashboard.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("StrataDataDir")
+                        .HasColumnType("text");
+
                     b.HasKey("Id");
 
                     b.HasIndex("Label")

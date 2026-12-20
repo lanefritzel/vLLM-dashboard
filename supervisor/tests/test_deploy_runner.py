@@ -731,6 +731,37 @@ def test_strata_launcher_exiting_after_ready_is_not_crashed(tmp_path):
         assert not pm.is_group_alive()
 
 
+def test_strata_launcher_detaching_mid_health_wait_does_not_fail_the_deploy(tmp_path, monkeypatch):
+    """The real reported bug (2026-12-14, tes.home): `ps -eo pid,ppid,pgid,sid` on a live
+    deploy showed Strata's launcher hands off to strata_control.runtime/serve.server/the
+    engine binary under a BRAND NEW session and process group, reparented to PID 1 -- not
+    "the SAME group, reparented to us" (the stale assumption `exit_after_serving` above and
+    ProcessManager's own older doc comment were both written under). When that handoff landed
+    between health polls, _wait_for_health's is_child_alive callback (a raw is_group_alive(),
+    which only ever looks at the launcher's OWN original pgid) read the child as dead and
+    failed a deploy that was actually healthy and serving ("process_exited", exit code 0).
+
+    This reproduces that race directly: the real fake-strata server is up and healthy the
+    whole time (so /health genuinely answers), but is_group_alive() is forced False throughout
+    to simulate the launcher's pgid no longer covering anything, the same way the real
+    detached engine's new session/group never will. _strata_is_serving() is mocked True (the
+    live `strata launch --status` fallback) -- the fix must consult it via _engine_is_alive()
+    and still land on "ready", not "failed"."""
+    pm = ProcessManager()
+    runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")
+    monkeypatch.setattr(pm, "is_group_alive", lambda: False)
+    monkeypatch.setattr(runner, "_strata_is_serving", lambda: True)
+    try:
+        ok = run(runner.deploy_and_wait(strata_argv(free_port(), "qwen-fake"), deployment_id="d1", health_timeout=15))
+        assert ok is True
+        assert runner.state == "ready"
+        states = [e.state for e in runner.events_for("d1")]
+        assert "failed" not in states
+        assert states[-2:] == ["ready", "smoke"]
+    finally:
+        pm.stop()
+
+
 def test_strata_is_serving_false_when_status_reports_nothing_running(tmp_path, monkeypatch):
     pm = ProcessManager()
     runner = DeployRunner(pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path), engine="strata")

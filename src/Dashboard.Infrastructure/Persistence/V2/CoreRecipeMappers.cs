@@ -78,6 +78,7 @@ internal static class CoreRecipeMappers
         GpuCount = server.GpuCount,
         GpuMemGb = server.GpuMemGb,
         GpuName = server.GpuName,
+        StrataDataDir = server.StrataDataDir,
     };
 
     public static RecipeModel ToCoreModel(Model model) => new()

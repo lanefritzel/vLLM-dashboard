@@ -138,7 +138,7 @@
                     <div class="text-muted small mt-1">
                         @status.ProgressPct.ToString("0.0")% · @FormatBytes((long)status.SpeedBps)/s ·
                         @(status.EtaSeconds is { } eta ? FormatDuration(eta) : "unknown ETA") ·
-                        file @status.FilesDone of @status.FilesTotal
+                        finished @status.FilesDone of @status.FilesTotal
                     </div>
                     <div class="mt-2"><UiButton Variant="secondary" Size="sm" OnClick="CancelDownloadAsync">Cancel download</UiButton></div>
                 </div>
@@ -358,7 +358,12 @@
             // the operator picks which downloaded candidate becomes this row's
             // path; the other quants stay on disk, unregistered, for a later
             // "Add model" (local path) pointing at the same already-downloaded folder.
-            var candidate = _downloadStatus.CandidateFiles.Count > 1
+            // Exactly one candidate (a single quant selected, sharded or not) is used
+            // automatically -- no picker shown (Count > 1 above), but still a real,
+            // specific file, never the whole download folder. Only CandidateFiles
+            // being empty (no quant groups at all -- a plain single-file/whole-repo
+            // download) falls back to the status's own path/load-format.
+            var candidate = _downloadStatus.CandidateFiles.Count > 0
                 ? _downloadStatus.CandidateFiles.FirstOrDefault(c => c.Path == _selectedCandidatePath) ?? _downloadStatus.CandidateFiles[0]
                 : null;
 

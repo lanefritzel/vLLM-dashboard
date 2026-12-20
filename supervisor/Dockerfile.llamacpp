@@ -2,9 +2,20 @@
 # layered on llama.cpp's own server image instead of a vendor vLLM one. The compose file
 # still owns image/devices/memory/port; this only bakes the supervisor on.
 #
-# Base is pinned by digest, not the floating :server tag (build b12242-3b4d6ab3f when
-# pinned) -- bump it deliberately and re-run the P2 hand test.
-ARG BASE_IMAGE=ghcr.io/ggml-org/llama.cpp@sha256:4d2de15a0ffbce704777c64026b40512a71e0bbc0b303a5fe5ea9bf71760dff9
+# Base is pinned by digest, not a floating tag (build b12242-3b4d6ab3f when first pinned)
+# -- bump it deliberately and re-run the P2 hand test.
+#
+# UPDATE (2026-12-20): switched from the plain :server image to :server-intel -- the plain
+# image has no GPU backend compiled in at all (llama.cpp's own docs/docker.md describes every
+# GPU variant, including server-intel's SYCL support, as "Same as server but compiled with X
+# support", implying the plain one has none), which is why Muse-Glimmer loaded and served
+# correctly but used 0% VRAM on tes.home's Arc Pro B70 -- confirmed live, this was pure CPU
+# inference the whole time, not a metrics-reporting bug. Also bumped to build b13499 in the
+# same move (the same build already confirmed, via a separate check this same day, to contain
+# llama.cpp PR #35153 -- Muse-Glimmer 1.5 vision/video support -- on the plain/master tree;
+# not separately re-verified for this specific -intel variant's build, but both are compiled
+# from the same tagged source tree, just different backend flags).
+ARG BASE_IMAGE=ghcr.io/ggml-org/llama.cpp@sha256:53d78f2aeb44cb587f3baccd73203bea5329abfaeb0d2cca2393111211e4a0a7
 FROM ${BASE_IMAGE}
 
 # Unlike the vLLM base images, this one ships python3 but no pip, fastapi or uvicorn. Ubuntu's

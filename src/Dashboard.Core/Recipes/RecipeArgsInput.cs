@@ -164,4 +164,10 @@ public sealed record RecipeServer
     /// (case-insensitive) — fragile by design, no vendor enum — used only to
     /// decide the dtype save-time rule in <see cref="CompatibilityPass"/>.</summary>
     public string? GpuName { get; init; }
+
+    /// <summary>Strata's own --data-dir (<see cref="Dashboard.Infrastructure.Persistence.V2.Server.StrataDataDir"/>
+    /// mapped straight through) — per-server, not per-recipe, since every recipe on
+    /// the same physical Strata install shares one data dir. Null/omitted for every
+    /// non-Strata server, which never reads it.</summary>
+    public string? StrataDataDir { get; init; }
 }

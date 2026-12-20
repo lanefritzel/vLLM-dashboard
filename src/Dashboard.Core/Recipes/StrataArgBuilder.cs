@@ -13,7 +13,14 @@ namespace Dashboard.Core.Recipes;
 /// Strata's served name is ModelAlias (a config key) and its context length is a property
 /// of the pack, not a dial (StrataRecipe's own doc comment).
 ///
-/// KNOWN GAP (S4 doc Addendum, "what it costs"): --data-dir, --access, --parallel and --vision
+/// --data-dir is now a server field (<see cref="RecipeServer.StrataDataDir"/>, 2026-12-12) --
+/// per-server, not per-recipe, since every recipe on the same physical Strata install shares
+/// one data dir (owner call). Confirmed live on tes.home the same day that getting this wrong
+/// (e.g. pointing it at a model's own subfolder, or a host path not mounted into this
+/// container) doesn't error -- Strata just treats the mismatched directory as empty and tries
+/// to rebuild everything from scratch, silently hiding any already-prepared pack/trunk file.
+///
+/// KNOWN GAP (S4 doc Addendum, "what it costs"), still open: --access, --parallel and --vision
 /// are real flags the hand-launched tes.home script passes, but none of them are modeled as a
 /// recipe or server field yet -- adding one is a product decision (is it per-recipe,
 /// per-server, or a fixed dashboard-wide default?) this builder does not make unilaterally.
@@ -29,10 +36,26 @@ public static class StrataArgBuilder
 {
     public static ArgBuilderResult Build(RecipeModel model, StrataRecipe recipe, RecipeInstance instance, RecipeServer server)
     {
+        // Strata's own --model-path wants the FOLDER holding the model's .gguf/.strata
+        // files, never a specific shard file -- confirmed live on tes.home: pointing it at
+        // a shard-1 file made Strata's prep step report the other shard (and the PLE table
+        // it carries) as "not in" that path, because it was trying to list a file as a
+        // directory. The catalog's own Model.Path can be a specific shard file (the
+        // download picker's "which quant" selection), so the filename is stripped back off
+        // here when present -- the model's own subfolder already holds only that one
+        // quant's shards, nothing else, so this never reaches into a sibling quant's files.
+        var modelPath = ArgBuilderCommon.ContainerModelPath(model.Path, server.ModelsDir);
+        if (modelPath.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
+        {
+            var lastSlash = modelPath.LastIndexOf('/');
+            if (lastSlash > 0)
+                modelPath = modelPath[..lastSlash];
+        }
+
         var argv = new List<string>
         {
             "strata", "launch",
-            "--model-path", ArgBuilderCommon.ContainerModelPath(model.Path, server.ModelsDir),
+            "--model-path", modelPath,
         };
 
         // The exact pack quant Strata's own --model flag expects -- a user-set field
@@ -58,6 +81,11 @@ public static class StrataArgBuilder
             ArgBuilderCommon.AppendFlag(argv, "--context", recipe.Context);
         if (!string.IsNullOrWhiteSpace(recipe.Drafting))
             ArgBuilderCommon.AppendFlag(argv, "--drafting", recipe.Drafting);
+
+        // Server-level, not recipe-level (see RecipeServer.StrataDataDir's own doc comment) --
+        // every recipe on this Strata install shares the same data dir.
+        if (!string.IsNullOrWhiteSpace(server.StrataDataDir))
+            ArgBuilderCommon.AppendFlag(argv, "--data-dir", server.StrataDataDir);
 
         // --set is repeatable (confirmed on tes.home: --set STRATA_VERIFY_NO_HOST=1 is a
         // single key=value per occurrence) -- added directly, never through AppendFlag, whose

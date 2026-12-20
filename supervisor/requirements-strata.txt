@@ -1,0 +1,6 @@
+# Strata-image-only extras (S4.x): numpy and regex are the only non-stdlib imports used by
+# Strata's own weight-prep tools (/opt/strata/terminal/tools/{qwen4_split_gguf,iq_pack}.py,
+# confirmed directly from their source) that strata_prep.py now runs automatically. Kept out of
+# the shared requirements.txt so the vLLM/llama.cpp images don't carry them for no reason.
+numpy
+regex

@@ -81,7 +81,7 @@ public class SwapCeremonyDialogTests : BunitContext
             .Add(c => c.ResumeDeploymentId, 5));
     }
 
-    /// <summary>The six step labels in order -> their css state (step-done/current/failed/pending).</summary>
+    /// <summary>The step labels in order -> their css state (step-done/current/failed/pending).</summary>
     private static string[] StepClasses(IRenderedComponent<SwapCeremonyDialog> cut) =>
         cut.FindAll("ol.ceremony-steps li").Select(li => li.ClassList.First(c => c.StartsWith("step-"))).ToArray();
 
@@ -96,6 +96,9 @@ public class SwapCeremonyDialogTests : BunitContext
     [Fact]
     public void Steps_EarlierOnesAreDone_AndTheLatestIsCurrent()
     {
+        // vLLM drops the Strata-only "preparing_weights"/"preparing_drafter" rows entirely, so
+        // this engine's steps are: stopping, releasing_gpu, starting, loading, warming_up,
+        // waiting_health, smoke.
         var cut = RenderProgressWithEvents("stopping", "releasing_gpu", "starting", "loading", "warming_up");
         Assert.Equal(["step-done", "step-done", "step-done", "step-done", "step-current", "step-pending", "step-pending"], StepClasses(cut));
     }
