@@ -5,11 +5,17 @@
    skeleton so the card never collapses while loading. *@
 <div class="ui-panel ui-chart-card">
     <div class="ui-chart-header">
-        <div>
-            <h3 class="ui-chart-title">@Title</h3>
-            @if (!string.IsNullOrEmpty(Subtitle))
+        <div class="ui-chart-header-titlegroup">
+            <div>
+                <h3 class="ui-chart-title">@Title</h3>
+                @if (!string.IsNullOrEmpty(Subtitle))
+                {
+                    <p class="ui-chart-subtitle">@Subtitle</p>
+                }
+            </div>
+            @if (HeaderValue is not null)
             {
-                <p class="ui-chart-subtitle">@Subtitle</p>
+                <div class="ui-chart-header-value">@HeaderValue</div>
             }
         </div>
         @if (WindowControl is not null)
@@ -66,6 +72,11 @@
 @code {
     [Parameter, EditorRequired] public string Title { get; set; } = "";
     [Parameter] public string? Subtitle { get; set; }
+
+    /// <summary>A current/live value shown prominently in the header, next to the title --
+    /// e.g. a chart's own current reading. Its own slot (not appended to Title) so it can be
+    /// styled like a stat number instead of getting lost as more plain title text.</summary>
+    [Parameter] public RenderFragment? HeaderValue { get; set; }
     [Parameter] public RenderFragment? WindowControl { get; set; }
     [Parameter] public RenderFragment? LegendToggles { get; set; }
     [Parameter] public bool Loading { get; set; }

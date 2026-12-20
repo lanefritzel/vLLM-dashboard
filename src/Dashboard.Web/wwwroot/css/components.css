@@ -40,8 +40,6 @@
   color: var(--ui-text);
 }
 
-.gen-stats-reset { margin-left: auto; }
-
 .swap-step {
   margin-top: var(--ui-space-3);
   font-size: 0.9rem;

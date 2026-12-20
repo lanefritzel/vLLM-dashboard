@@ -64,7 +64,7 @@
 @if (_otherEngines.Count > 0)
 {
     <div class="ui-toolbar" style="margin-bottom: var(--ui-space-3);">
-        <Chip Variant="warning" Static="true">⚠ Also active elsewhere:</Chip>
+        <span class="text-muted" style="font-size: var(--ui-text-sm);">Also active elsewhere:</span>
         @foreach (var o in _otherEngines)
         {
             <Chip Static="true">@o.ServerLabel: @(o.Kind == OtherEngineKind.Unreachable ? "unreachable" : o.ModelLabel)</Chip>
@@ -216,30 +216,43 @@ else
     }
     else
     {
-        <div class="ui-stat-grid" style="margin-bottom: var(--ui-space-3);">
-            <MetricsWidgetHost Definition="@ThroughputWidget" Engine="@_instance.EngineType" Sample="@_latestSample" />
-            <StatCard Label="Peak (30d)" Value="@MetricsFormat.Fmt(_genStats?.Peak)" Unit="tok/s" Info="Peak generation throughput, last 30 days" />
-            <StatCard Label="Avg (30d)" Value="@MetricsFormat.Fmt(_genStats?.Avg)" Unit="tok/s" Info="Average generation throughput while actively generating, last 30 days" />
-            <StatCard Label="Low (30d)" Value="@MetricsFormat.Fmt(_genStats?.Low)" Unit="tok/s" Info="Lowest generation throughput while actively generating, last 30 days" />
-            <MetricsWidgetHost Definition="@KvWidget" Engine="@_instance.EngineType" Sample="@_latestSample" />
-            @foreach (var w in OtherActiveWidgets)
-            {
-                <MetricsWidgetHost Definition="@w" Engine="@_instance.EngineType" Sample="@_latestSample" />
-            }
-        </div>
         <div class="ui-toolbar" style="margin-bottom: 0;">
             <UiButton Variant="link" Size="sm" OnClick="ToggleExpandChartAsync">@(_expandChart ? "Hide full chart" : "Show full chart")</UiButton>
-            <a href="javascript:void(0)" class="gen-stats-reset" title="Delete generation history and reset these stats" @onclick="ResetGenStatsAsync">reset stats</a>
         </div>
         @if (_expandChart)
         {
             <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap: var(--ui-space-4); margin-top: var(--ui-space-3);">
                 @foreach (var w in WidgetCatalog.Widgets)
                 {
-                    <MetricsWidgetHost Definition="@w" Engine="@_instance.EngineType" Mode="MetricsWidgetMode.Expanded" />
+                    <MetricsWidgetHost Definition="@w" Engine="@_instance.EngineType" Mode="MetricsWidgetMode.Expanded" Sample="@_latestSample" />
                 }
             </div>
         }
+        <div class="ui-toolbar" style="margin-top: var(--ui-space-3); margin-bottom: 0;">
+            <a href="javascript:void(0)" title="Delete generation history and reset these stats" @onclick="ResetGenStatsAsync">reset stats</a>
+        </div>
+        <div class="ui-stat-grid" style="margin-top: var(--ui-space-3); margin-bottom: var(--ui-space-3);">
+            @* Hidden for now (not removed) -- their live numbers moved into the big chart
+               cards' titles above instead, since those charts already show this same data
+               and showed it at the same time as these compact cards did. Still rendered
+               (display:none, not an @if/comment) because EnsureChartsAsync's sparkline
+               loop below iterates every ActiveWidget expecting each to create a canvas;
+               actually removing these from the DOM stops chart_create from ever succeeding
+               for them, which stops _chartKey from latching, which makes EnsureChartsAsync
+               call chart_dispose_all() on every poll and wipe the full/expanded charts too
+               (this exact regression, confirmed 2026-12-20). *@
+            <div style="display:none;">
+                <MetricsWidgetHost Definition="@ThroughputWidget" Engine="@_instance.EngineType" Sample="@_latestSample" />
+                <MetricsWidgetHost Definition="@SecondSlotWidget" Engine="@_instance.EngineType" Sample="@_latestSample" />
+            </div>
+            <StatCard Label="Avg (30d)" Value="@MetricsFormat.Fmt(_genStats?.Avg)" Unit="tok/s" Info="Average generation throughput while actively generating, last 30 days" />
+            <StatCard Label="Peak (30d)" Value="@MetricsFormat.Fmt(_genStats?.Peak)" Unit="tok/s" Info="Peak generation throughput, last 30 days" />
+            <StatCard Label="Low (30d)" Value="@MetricsFormat.Fmt(_genStats?.Low)" Unit="tok/s" Info="Lowest generation throughput while actively generating, last 30 days" />
+            @foreach (var w in OtherActiveWidgets)
+            {
+                <MetricsWidgetHost Definition="@w" Engine="@_instance.EngineType" Sample="@_latestSample" />
+            }
+        </div>
     }
 
     <div style="height: var(--ui-space-4);"></div>
@@ -316,15 +329,32 @@ else
 
     private sealed record OtherEngineStatus(string ServerLabel, OtherEngineKind Kind, string ModelLabel);
 
-    /// <summary>The Peak/Avg/Low stat cards sit between Throughput and KV cache by page-specific
-    /// design (they're generation-throughput history, not registered widgets), so those two are
-    /// looked up by key rather than rendered from a plain loop; the expanded chart grid below has
-    /// no such constraint and renders every registered widget generically (W3).</summary>
+    /// <summary>Compact mode's three fixed slots, in display order: Throughput, then whichever of
+    /// KV cache / Strata's context-usage this engine actually backs (never both -- they read the
+    /// same underlying value under two mutually-exclusive capabilities, see
+    /// <see cref="SecondSlotWidget"/>), then the Peak/Avg/Low history card (page-specific, not a
+    /// registered widget). The expanded chart grid below has no such constraint and renders every
+    /// registered widget generically (W3).</summary>
     private MetricsWidgetDefinition ThroughputWidget => WidgetCatalog.Widgets.First(w => w.Key == "throughput");
     private MetricsWidgetDefinition KvWidget => WidgetCatalog.Widgets.First(w => w.Key == "kv-cache");
+    private MetricsWidgetDefinition? StrataContextUsageWidget => WidgetCatalog.Widgets.FirstOrDefault(w => w.Key == "strata-context-usage");
 
-    /// <summary>Every other registered widget this engine can back up (anything besides the two
-    /// fixed slots above). Compact mode must render ALL of ActiveWidgets, not just those two --
+    /// <summary>The second fixed slot: KV cache and Strata's context-usage are never both relevant
+    /// for the same engine, so this picks whichever one the current engine can back instead of
+    /// always showing KV cache (falling back to its own "n/a" placeholder for Strata) with
+    /// context-usage tacked on afterwards as a second, redundant card.</summary>
+    private MetricsWidgetDefinition SecondSlotWidget
+    {
+        get
+        {
+            if (_instance is not null && KvWidget.IsAvailable(_instance.EngineType)) return KvWidget;
+            if (_instance is not null && StrataContextUsageWidget is { } ctx && ctx.IsAvailable(_instance.EngineType)) return ctx;
+            return KvWidget;
+        }
+    }
+
+    /// <summary>Every other registered widget this engine can back up (anything besides the three
+    /// fixed slots above). Compact mode must render ALL of ActiveWidgets, not just those --
     /// EnsureChartsAsync's sparkline loop below iterates ActiveWidgets and only latches _chartKey
     /// once every one of them actually created a canvas; a widget missing from this markup makes
     /// chart_create fail for it forever, so _chartKey never latches, so EnsureChartsAsync's
@@ -332,7 +362,7 @@ else
     /// (confirmed 2026-12-04: this is what emptied Throughput's chart after adding a third widget
     /// whose compact canvas this loop previously omitted).</summary>
     private IEnumerable<MetricsWidgetDefinition> OtherActiveWidgets =>
-        ActiveWidgets.Where(w => w.Key != "throughput" && w.Key != "kv-cache");
+        ActiveWidgets.Where(w => w.Key != "throughput" && w.Key != "kv-cache" && w.Key != "strata-context-usage");
 
     /// <summary>Only the widgets the current instance's engine can actually back up -- never create
     /// or push to a canvas for one that would just show "not available".</summary>

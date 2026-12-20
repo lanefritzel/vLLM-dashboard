@@ -35,6 +35,28 @@
   flex: none;
 }
 
+.ui-chart-header-titlegroup {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ui-space-3);
+  flex-wrap: wrap;
+}
+
+.ui-chart-header-value {
+  font-size: 1.375rem;
+  font-weight: 650;
+  color: var(--ui-text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ui-chart-header-value .ui-chart-header-value-unit {
+  margin-left: 4px;
+  font-size: var(--ui-text-xs);
+  font-weight: 500;
+  color: var(--ui-subtle);
+}
+
 .ui-chart-title {
   margin: 0;
   font-size: var(--ui-text-md);

@@ -24,7 +24,12 @@
 else if (IsAvailable)
 {
     <ChartCard Title="@Definition.ChartTitle">
-        <div class="chart-wrap"><canvas id="@Definition.FullCanvasId"></canvas></div>
+        <HeaderValue>
+            <span>@MetricsFormat.Fmt(Definition.Headline(Sample))<span class="ui-chart-header-value-unit">@Definition.Unit</span></span>
+        </HeaderValue>
+        <ChildContent>
+            <div class="chart-wrap"><canvas id="@Definition.FullCanvasId"></canvas></div>
+        </ChildContent>
     </ChartCard>
 }
 

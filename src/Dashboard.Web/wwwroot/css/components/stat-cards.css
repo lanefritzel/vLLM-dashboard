@@ -118,3 +118,42 @@
   margin-top: var(--ui-space-2);
   height: 32px;
 }
+
+/* Multi-row stat card (e.g. Peak/Avg/Low) -- sits in the same .ui-stat-grid row as
+   sparkline cards, which stretch to the tallest card via grid's default item
+   stretch; this fills that same height instead of leaving dead space below a
+   short stack of rows. */
+.ui-stat-card-rows {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.ui-stat-rows-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  justify-content: space-evenly;
+}
+
+.ui-stat-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+}
+
+.ui-stat-row-label {
+  font-size: var(--ui-text-xs);
+  color: var(--ui-subtle);
+}
+
+.ui-stat-row-value {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 1.125rem;
+  font-weight: 650;
+  color: var(--ui-text);
+  font-variant-numeric: tabular-nums;
+}
