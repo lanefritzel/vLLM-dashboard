@@ -41,7 +41,32 @@
 # 0.2.24->0.1.72, 0.2.28->0.1.73 (this last pairing re-confirmed 2026-12-12). Re-check this
 # mapping (ls /opt/strata/components/engine/ inside each candidate tag) before ever moving
 # off 0.2.28 -- a newer `strata`/control version does not imply a newer, or working, engine.
-ARG BASE_IMAGE=ghcr.io/niko1221/strata:0.2.28-sycl
+#
+# UPDATE (2026-12-17): bumped from 0.2.28 to 0.2.33 -- GitHub release notes for 0.2.29
+# through 0.2.33 (https://github.com/Niko1221/Strata/releases) say Qwen4-35B-A3B on Intel
+# Arc moved engines twice in between (a dedicated B70/B65 engine in 0.2.29, then onto the
+# `strata-q4-lite` engine with pictures off in 0.2.30), before 0.2.32 moved Qwen4 onto the
+# *main* `strata` engine on Arc and states "On an Arc Pro B70 the main engine reads
+# pictures" -- 0.2.33's notes confirm Flash-Next and Qwen4 answers are unchanged from 0.1.81
+# "on an Arc Pro B70 (Windows)". This is the first version with any claim of pictures working
+# on this card at all, which is why we're trying it, not just because it's newer.
+#
+# Engine pairing confirmed live on tes.home's native CLI (2026-12-17), same check as the
+# 0.2.28 bump: `strata components update` -> `strata --version` -> "0.2.33 (build 0.1.83;
+# ...)"; `ls ~/.local/share/strata/components/engine/` shows both the old 0.1.73-linux-
+# x86_64-sycl and the new 0.1.83-linux-x86_64-sycl side by side (old one kept for
+# `strata components rollback`). That only proves the native host install updates cleanly --
+# it does NOT by itself prove the container image works, or that the B70 picture fix holds
+# for real through this dashboard's own argv (vs. Strata's own hand-rolled flags). Confirm
+# with an actual container rebuild + Qwen4 redeploy + a real LibreChat image send before
+# trusting this tag for anything but the hand test.
+#
+# ROLLBACK: if 0.2.33 breaks Qwen4 on Intel (or anything else), the line below is the last
+# version confirmed fully working end-to-end (container + dashboard + LibreChat vision, minus
+# the B70 picture support itself) -- swap the active ARG line back to it rather than guessing
+# at another tag.
+#ARG BASE_IMAGE=ghcr.io/niko1221/strata:0.2.28-sycl
+ARG BASE_IMAGE=ghcr.io/niko1221/strata:0.2.33-sycl
 FROM ${BASE_IMAGE}
 
 # UNCONFIRMED (flag for the S4.1 hand run, same honesty convention as the rest of this plan):

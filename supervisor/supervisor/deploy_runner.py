@@ -383,7 +383,9 @@ class DeployRunner:
         except asyncio.CancelledError:
             pass
 
-    async def _ensure_strata_pack(self, deployment_id: str, argv: list[str]) -> bool:
+    async def _ensure_strata_pack(
+        self, deployment_id: str, argv: list[str], cancel_event: Optional[threading.Event] = None,
+    ) -> bool:
         """Strata-on-Intel-Arc-in-Docker only (S4.x): builds the model's pack automatically the
         first time a given model+quant is deployed, instead of requiring an operator to run
         qwen4_split_gguf.py/iq_pack.py by hand (see strata_prep.py's own doc comment for why
@@ -393,6 +395,11 @@ class DeployRunner:
         Runs right here, before "starting" and before the child is spawned: this is the one
         place the resolved argv (model-path, quant, family, data-dir, all already emitted by
         StrataArgBuilder) is available with no re-derivation or guessing of its own.
+
+        `cancel_event` is forwarded to run_prep/_run_tool so Cancel (P07) can kill the prep
+        subprocess instead of leaving it running orphaned -- see _run_tool's own comment. A
+        cancelled build raises asyncio.CancelledError, which is NOT caught by the PrepFailedError
+        handler below, so it propagates straight up to _run_deploy's own cancel handling.
         """
         model_path = extract_value(argv, "--model-path")
         quant = extract_value(argv, "--model")
@@ -416,7 +423,7 @@ class DeployRunner:
             self._record(deployment_id, "preparing_weights", detail)
 
         try:
-            await run_prep(model_path, family, quant, data_dir, record=_record_progress)
+            await run_prep(model_path, family, quant, data_dir, record=_record_progress, cancel_event=cancel_event)
             return True
         except PrepFailedError as exc:
             report = FailureReport(reason="prep_failed", exit_code=None, log_tail=str(exc))
@@ -430,7 +437,9 @@ class DeployRunner:
             self._state_store.save(state)
             return False
 
-    async def _ensure_strata_mtp(self, deployment_id: str, argv: list[str]) -> None:
+    async def _ensure_strata_mtp(
+        self, deployment_id: str, argv: list[str], cancel_event: Optional[threading.Event] = None,
+    ) -> None:
         """Strata-on-Intel-Arc-in-Docker, Qwen4-35B-A3B only, and only when the recipe's own
         --drafting dial (StrataRecipe.Drafting, real argv already) asks for it: builds the
         speculative-decoding draft layer the same way setup.py's own BF16 route does (see
@@ -441,6 +450,9 @@ class DeployRunner:
         Unlike _ensure_strata_pack, a failure here never fails the deploy: Strata's own install
         treats a failed drafter fetch as non-fatal (it starts without the layer), and the model
         launches fine without a key missing from its run config -- see run_mtp's own doc comment.
+        `cancel_event` is forwarded the same way _ensure_strata_pack does, so Cancel (P07) kills
+        this build's subprocess too -- its own asyncio.CancelledError is not a PrepFailedError,
+        so the except clause below does not mistake a cancel for a non-fatal prep failure.
         """
         family = extract_value(argv, "--family")
         if family != QWEN4_FAMILY:
@@ -455,7 +467,7 @@ class DeployRunner:
             self._record(deployment_id, "preparing_drafter", detail)
 
         try:
-            await run_mtp(data_dir, record=_record_progress)
+            await run_mtp(data_dir, record=_record_progress, cancel_event=cancel_event)
         except PrepFailedError as exc:
             self._record(deployment_id, "preparing_drafter", {"note": f"Speculative decoding not enabled: {exc}"})
 
@@ -484,7 +496,13 @@ class DeployRunner:
         start = time.monotonic()
         health_url = f"http://127.0.0.1:{port}/health"
         while time.monotonic() - start < max_wait:
-            if not self._process_manager.is_group_alive():
+            # _engine_is_alive(), not a raw is_group_alive() -- Strata's launcher can have
+            # already handed off and exited by this point (own doc comment), which a raw
+            # is_group_alive() alone would misread as the deploy having died. Run off the
+            # event loop: unlike is_group_alive() (one cheap signal-0 check), this can fall
+            # back to _strata_is_serving()'s `strata launch --status` subprocess call, which
+            # must never block the loop that every other in-flight deploy/poll shares.
+            if not await asyncio.to_thread(self._engine_is_alive):
                 break
             if cancel_event is not None and cancel_event.is_set():
                 break
@@ -593,9 +611,9 @@ class DeployRunner:
                 vram_still_in_use = await asyncio.to_thread(self._wait_for_gpu_release, before_gpu)
 
             if self._engine == STRATA and self._gpu_backend.vendor == "intel":
-                if not await self._ensure_strata_pack(deployment_id, argv):
+                if not await self._ensure_strata_pack(deployment_id, argv, cancel_event):
                     return False
-                await self._ensure_strata_mtp(deployment_id, argv)
+                await self._ensure_strata_mtp(deployment_id, argv, cancel_event)
 
             self._record(deployment_id, "starting")
             await asyncio.to_thread(self._process_manager.spawn, argv, env)
@@ -628,8 +646,18 @@ class DeployRunner:
             sub_timeout = min(HEALTH_HEARTBEAT_INTERVAL_SECONDS, health_budget)
             while elapsed < health_budget:
                 this_timeout = min(sub_timeout, health_budget - elapsed)
+                # _engine_is_alive(), not a raw is_group_alive(): confirmed live (2026-12-14)
+                # that Strata's launcher can hand off and exit entirely before this loop's next
+                # poll, re-homing the real engine under a brand-new session/group reparented to
+                # PID 1 (ps -eo pid,ppid,pgid,sid on the running container showed none of
+                # strata_control.runtime/serve.server/the engine binary sharing the launcher's
+                # original pgid) -- a raw is_group_alive() then wrongly reports the child dead,
+                # and this loop fails a deploy that is actually healthy and serving
+                # ("process_exited", exit code 0). This whole thread already has to run off the
+                # event loop (below), so the fallback subprocess call _engine_is_alive() can make
+                # for Strata is free to make here, unlike inside _watch_startup's own loop.
                 healthy, timed_out_while_alive, saw_parked = await asyncio.to_thread(
-                    _wait_for_health, port, served_model_name, this_timeout, self._process_manager.is_group_alive,
+                    _wait_for_health, port, served_model_name, this_timeout, self._engine_is_alive,
                     cancel_event, self._engine,
                 )
                 model_parked = model_parked or saw_parked

@@ -90,18 +90,17 @@ public class SwapCeremonyDialogTests : BunitContext
     {
         // "stopping" is the supervisor's own name for step 1; it used to never match.
         var cut = RenderProgressWithEvents("stopping");
-        Assert.Equal(["step-current", "step-pending", "step-pending", "step-pending", "step-pending", "step-pending", "step-pending", "step-pending", "step-pending"], StepClasses(cut));
+        Assert.Equal(["step-current", "step-pending", "step-pending", "step-pending", "step-pending", "step-pending", "step-pending"], StepClasses(cut));
     }
 
     [Fact]
     public void Steps_EarlierOnesAreDone_AndTheLatestIsCurrent()
     {
+        // vLLM drops the Strata-only "preparing_weights"/"preparing_drafter" rows entirely, so
+        // this engine's steps are: stopping, releasing_gpu, starting, loading, warming_up,
+        // waiting_health, smoke.
         var cut = RenderProgressWithEvents("stopping", "releasing_gpu", "starting", "loading", "warming_up");
-        // "preparing_weights"/"preparing_drafter" never got their own events here (no Strata prep
-        // needed/run) -- they still show Done, the same way "stopping"/"releasing_gpu" always
-        // have for an engine the supervisor skipped them for: a later step's event arriving marks
-        // it Done too.
-        Assert.Equal(["step-done", "step-done", "step-done", "step-done", "step-done", "step-done", "step-current", "step-pending", "step-pending"], StepClasses(cut));
+        Assert.Equal(["step-done", "step-done", "step-done", "step-done", "step-current", "step-pending", "step-pending"], StepClasses(cut));
     }
 
     [Fact]
@@ -110,7 +109,7 @@ public class SwapCeremonyDialogTests : BunitContext
         // The supervisor only reports "loading" once vLLM says it is loading the model;
         // before that the process is merely starting.
         var cut = RenderProgressWithEvents("stopping", "releasing_gpu", "starting");
-        Assert.Equal(["step-done", "step-done", "step-done", "step-done", "step-current", "step-pending", "step-pending", "step-pending", "step-pending"], StepClasses(cut));
+        Assert.Equal(["step-done", "step-done", "step-current", "step-pending", "step-pending", "step-pending", "step-pending"], StepClasses(cut));
     }
 
     [Fact]
@@ -120,14 +119,14 @@ public class SwapCeremonyDialogTests : BunitContext
         var cut = RenderProgressWithEvents("stopping", "releasing_gpu", "starting", "loading", "warming_up", "waiting_health", "ready");
         var classes = StepClasses(cut);
         Assert.DoesNotContain("step-failed", classes);
-        Assert.Equal(["step-done", "step-done", "step-done", "step-done", "step-done", "step-done", "step-done", "step-done", "step-pending"], classes);
+        Assert.Equal(["step-done", "step-done", "step-done", "step-done", "step-done", "step-done", "step-pending"], classes);
     }
 
     [Fact]
     public void Steps_AFailedDeploy_MarksTheStepItFailedInAsFailed()
     {
         var cut = RenderProgressWithEvents("stopping", "releasing_gpu", "starting", "loading", "failed");
-        Assert.Equal(["step-done", "step-done", "step-done", "step-done", "step-done", "step-failed", "step-pending", "step-pending", "step-pending"], StepClasses(cut));
+        Assert.Equal(["step-done", "step-done", "step-done", "step-failed", "step-pending", "step-pending", "step-pending"], StepClasses(cut));
     }
 
     private static string[] StepTexts(IRenderedComponent<SwapCeremonyDialog> cut) =>
@@ -139,7 +138,7 @@ public class SwapCeremonyDialogTests : BunitContext
         var cut = RenderProgressWithEvents(
             ("starting", null), ("loading", """{"weights_pct":0,"shards":"0/2"}"""), ("loading", """{"weights_pct":50,"shards":"1/2"}"""));
 
-        Assert.Equal("Load weights — 50% · shard 1/2", StepTexts(cut)[5]);
+        Assert.Equal("Load weights — 50% · shard 1/2", StepTexts(cut)[3]);
     }
 
     [Fact]
@@ -149,8 +148,8 @@ public class SwapCeremonyDialogTests : BunitContext
             ("loading", """{"weights_pct":100,"shards":"1/1"}"""),
             ("warming_up", """{"graphs_pct":40,"note":"capturing CUDA graphs"}"""));
 
-        Assert.Equal("Warm up engine — CUDA graphs 40% · capturing CUDA graphs", StepTexts(cut)[6]);
-        Assert.Equal("Load weights", StepTexts(cut)[5]); // finished steps carry no progress text
+        Assert.Equal("Warm up engine — CUDA graphs 40% · capturing CUDA graphs", StepTexts(cut)[4]);
+        Assert.Equal("Load weights", StepTexts(cut)[3]); // finished steps carry no progress text
     }
 
     [Fact]
@@ -158,7 +157,7 @@ public class SwapCeremonyDialogTests : BunitContext
     {
         var cut = RenderProgressWithEvents(("starting", null), ("starting", """{"note":"engine core starting"}"""));
 
-        Assert.Equal("Start new process — engine core starting", StepTexts(cut)[4]);
+        Assert.Equal("Start new process — engine core starting", StepTexts(cut)[2]);
     }
 
     [Fact]
@@ -222,7 +221,7 @@ public class SwapCeremonyDialogTests : BunitContext
         _engine = "llamacpp";
         var cut = RenderProgressWithEvents("stopping");
         var labels = cut.FindAll("ol.ceremony-steps li").Select(li => li.TextContent.Trim()).ToArray();
-        Assert.Equal(8, labels.Length);
+        Assert.Equal(6, labels.Length);
         Assert.DoesNotContain(labels, l => l.Contains("Warm up"));
         Assert.Contains(labels, l => l.Contains("Load model"));
     }
@@ -232,7 +231,7 @@ public class SwapCeremonyDialogTests : BunitContext
     {
         _engine = "llamacpp";
         var cut = RenderProgressWithEvents("stopping", "releasing_gpu", "starting", "loading", "waiting_health");
-        Assert.Equal(["step-done", "step-done", "step-done", "step-done", "step-done", "step-done", "step-current", "step-pending"], StepClasses(cut));
+        Assert.Equal(["step-done", "step-done", "step-done", "step-done", "step-current", "step-pending"], StepClasses(cut));
     }
 
     [Fact]
@@ -242,7 +241,7 @@ public class SwapCeremonyDialogTests : BunitContext
         var cut = RenderProgressWithEvents("stopping", "releasing_gpu", "starting", "loading", "waiting_health", "ready");
         var classes = StepClasses(cut);
         Assert.DoesNotContain("step-failed", classes);
-        Assert.Equal(["step-done", "step-done", "step-done", "step-done", "step-done", "step-done", "step-done", "step-pending"], classes);
+        Assert.Equal(["step-done", "step-done", "step-done", "step-done", "step-done", "step-pending"], classes);
     }
 
     [Fact]
@@ -260,6 +259,6 @@ public class SwapCeremonyDialogTests : BunitContext
     {
         _engine = "llamacpp";
         var cut = RenderProgressWithEvents("stopping", "releasing_gpu", "starting", "loading", "failed");
-        Assert.Equal(["step-done", "step-done", "step-done", "step-done", "step-done", "step-failed", "step-pending", "step-pending"], StepClasses(cut));
+        Assert.Equal(["step-done", "step-done", "step-done", "step-failed", "step-pending", "step-pending"], StepClasses(cut));
     }
 }

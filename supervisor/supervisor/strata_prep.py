@@ -33,6 +33,7 @@ import asyncio
 import re
 import shutil
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Callable, Optional
@@ -163,13 +164,16 @@ async def run_mtp(
     data_dir: str,
     record: Callable[[dict], None],
     heartbeat_seconds: float = HEARTBEAT_INTERVAL_SECONDS,
+    cancel_event: Optional[threading.Event] = None,
 ) -> None:
     """Builds <data_dir>/models/qwen4-35b-a3b/mtp-rt/ from Qwen4-35B-A3B's own public checkpoint.
     Call only when wants_mtp() and needs_mtp() are already True -- this itself does not check,
     same convention as run_prep(). Failure here is NOT meant to fail the whole deploy (the
     drafter is optional -- Strata's own setup.py treats a failed fetch the same way, its exit
     codes OFFLINE/SLOW/NO_ANSWER all just mean "starts without the layer"): the caller should
-    catch PrepFailedError and continue, never propagate it into a failed deployment.
+    catch PrepFailedError and continue, never propagate it into a failed deployment. `cancel_event`
+    is forwarded to _run_tool as-is: a cancelled build raises asyncio.CancelledError (not
+    PrepFailedError), so the caller's PrepFailedError catch must not swallow a real cancel.
     """
     work_dir = qwen4_models_dir(data_dir) / "mtp-work"
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -177,20 +181,20 @@ async def run_mtp(
         repo_url = f"{MTP_HOST}/{MTP_REPO}/resolve/{MTP_REVISION}/"
         await _run_tool(
             [sys.executable, str(MTP_FETCH_TOOL), "fetch", "--out", str(work_dir), "--repo", repo_url],
-            step="fetching_drafter", record=record, heartbeat_seconds=heartbeat_seconds,
+            step="fetching_drafter", record=record, heartbeat_seconds=heartbeat_seconds, cancel_event=cancel_event,
         )
         await _run_tool(
             [sys.executable, str(MTP_FETCH_TOOL), "verify", "--out", str(work_dir), "--repo", repo_url],
-            step="verifying_drafter", record=record, heartbeat_seconds=heartbeat_seconds,
+            step="verifying_drafter", record=record, heartbeat_seconds=heartbeat_seconds, cancel_event=cancel_event,
         )
         packed = work_dir / "mtp-q8_0.gguf"
         await _run_tool(
             [sys.executable, str(MTP_PACK_TOOL), "--src", str(work_dir), "--experts", "q8_0", "--out", str(packed)],
-            step="packing_drafter", record=record, heartbeat_seconds=heartbeat_seconds,
+            step="packing_drafter", record=record, heartbeat_seconds=heartbeat_seconds, cancel_event=cancel_event,
         )
         await _run_tool(
             [sys.executable, str(MTP_RT_TOOL), "--gguf", str(packed), "--out", str(mtp_rt_dir(data_dir))],
-            step="building_drafter_runtime", record=record, heartbeat_seconds=heartbeat_seconds,
+            step="building_drafter_runtime", record=record, heartbeat_seconds=heartbeat_seconds, cancel_event=cancel_event,
         )
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
@@ -242,6 +246,7 @@ async def run_prep(
     data_dir: str,
     record: Callable[[dict], None],
     heartbeat_seconds: float = HEARTBEAT_INTERVAL_SECONDS,
+    cancel_event: Optional[threading.Event] = None,
 ) -> None:
     """Builds whatever needs_prep() found missing: the trunk view beside the shards (Qwen4 only),
     then <data_dir>/packs/<family>-<quant>/ (skipped if its tokenizer is already there -- only the
@@ -251,7 +256,9 @@ async def run_prep(
 
     `record(detail)` is called once at the start of each step and then about every
     `heartbeat_seconds` while it runs, so the deploy modal has something better than a silent
-    multi-minute gap to show.
+    multi-minute gap to show. `cancel_event` is forwarded to _run_tool as-is: a cancelled build
+    raises asyncio.CancelledError (not PrepFailedError), so the caller's PrepFailedError catch
+    must not swallow a real cancel.
     """
     model_dir = Path(model_path)
     if model_dir.is_file():
@@ -271,19 +278,20 @@ async def run_prep(
         if not trunk_path.is_file():
             await _run_tool(
                 [sys.executable, str(QWEN4_SPLIT_TOOL), "--gguf", str(shard1), "--out", str(trunk_path)],
-                step="splitting_trunk", record=record, heartbeat_seconds=heartbeat_seconds,
+                step="splitting_trunk", record=record, heartbeat_seconds=heartbeat_seconds, cancel_event=cancel_event,
             )
         gguf_for_pack = trunk_path
 
     if not (pack_dir / "tokenizer").is_dir():
         await _run_tool(
             [sys.executable, str(IQ_PACK_TOOL), "--gguf", str(gguf_for_pack), "--out", str(pack_dir), "--compat-bf16"],
-            step="packing", record=record, heartbeat_seconds=heartbeat_seconds,
+            step="packing", record=record, heartbeat_seconds=heartbeat_seconds, cancel_event=cancel_event,
         )
 
 
 async def _run_tool(
     argv: list[str], step: str, record: Callable[[dict], None], heartbeat_seconds: float,
+    cancel_event: Optional[threading.Event] = None,
 ) -> None:
     proc = await asyncio.create_subprocess_exec(
         *argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
@@ -302,15 +310,39 @@ async def _run_tool(
     drain_task = asyncio.create_task(_drain())
     start = time.monotonic()
     record({"step": step, "elapsed_seconds": 0})
+    cancelled = False
     try:
         while True:
+            # Checked up front too (not just via the except clause below), so a cancel that
+            # lands between heartbeats doesn't even have to wait for asyncio to deliver it --
+            # same reasoning as _watch_startup's own cancel_event check.
+            if cancel_event is not None and cancel_event.is_set():
+                cancelled = True
+                break
             try:
                 await asyncio.wait_for(asyncio.shield(proc.wait()), timeout=heartbeat_seconds)
                 break
             except asyncio.TimeoutError:
                 record({"step": step, "elapsed_seconds": round(time.monotonic() - start)})
+    except asyncio.CancelledError:
+        # The common case: a real task cancellation (DeployRunner.cancel_deploy calls both
+        # cancel_event.set() and task.cancel() together) almost always lands while suspended
+        # inside the wait_for() above, not at the cancel_event check at the top of the loop --
+        # asyncio.shield() there exists so the heartbeat's own timeout can't kill proc.wait(),
+        # but that also means it shields proc.wait() from a REAL cancellation of this coroutine
+        # the exact same way: without catching it here, CancelledError would propagate straight
+        # to the `finally` below and leave the tool subprocess running, un-killed and
+        # un-awaited, for however long it takes to finish on its own. So cancellation is caught
+        # here explicitly, not just polled for above.
+        cancelled = True
     finally:
+        if cancelled and proc.returncode is None:
+            proc.kill()
+            await proc.wait()
         await drain_task
+
+    if cancelled:
+        raise asyncio.CancelledError()
 
     if proc.returncode != 0:
         raise PrepFailedError(

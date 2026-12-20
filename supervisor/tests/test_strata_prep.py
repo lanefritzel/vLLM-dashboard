@@ -413,3 +413,54 @@ def test_run_mtp_raises_and_still_cleans_up_the_work_dir_on_failure(tmp_path: Pa
         assert "the network is unreachable" in str(exc)
 
     assert not (strata_prep.qwen4_models_dir(str(data_dir)) / "mtp-work").exists()
+
+
+def test_run_tool_cancel_kills_the_subprocess_instead_of_leaving_it_running(tmp_path: Path) -> None:
+    """P07/RESTART_NOTES fix #1: cancelling the asyncio task running a prep/MTP tool must
+    actually kill that tool's subprocess, not just stop awaiting it (asyncio.shield() around
+    proc.wait() exists for the heartbeat's own timeout, not to protect the process from a real
+    cancel) -- confirmed by checking the OS process is really gone, not just that the coroutine
+    raised."""
+    import os
+
+    pid_file = tmp_path / "pid"
+    slow_tool = _fake_tool(tmp_path, "fake_slow_forever.py", f"""\
+        import os, time
+        with open({str(pid_file)!r}, "w") as f:
+            f.write(str(os.getpid()))
+        time.sleep(300)
+        """)
+
+    async def scenario():
+        task = asyncio.ensure_future(
+            strata_prep._run_tool([sys.executable, str(slow_tool)], step="splitting_trunk",
+                                   record=lambda d: None, heartbeat_seconds=0.05)
+        )
+        for _ in range(100):
+            if pid_file.exists():
+                break
+            await asyncio.sleep(0.05)
+        else:
+            raise AssertionError("tool never started")
+        pid = int(pid_file.read_text())
+
+        await asyncio.sleep(0.1)  # let the task settle into the heartbeat's wait_for()
+        task.cancel()
+        try:
+            await task
+            assert False, "expected CancelledError"
+        except asyncio.CancelledError:
+            pass
+
+        # os.kill(pid, 0) raises ProcessLookupError once the process is really gone -- a leaked
+        # subprocess would still answer this (and possibly still be sleeping) for the whole 300s.
+        for _ in range(50):
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            await asyncio.sleep(0.1)
+        else:
+            raise AssertionError(f"subprocess pid {pid} is still running after cancel")
+
+    run(scenario())

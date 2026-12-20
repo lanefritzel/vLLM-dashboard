@@ -196,13 +196,25 @@
         ("smoke", "Smoke test"),
     };
 
-    /// <summary>The steps for THIS instance's engine. llama.cpp has no warm-up phase and no
-    /// weight-loading percentage (Findings 4), so it gets no "Warm up engine" row -- otherwise that
-    /// row would be ticked Done without ever having run -- and "Load weights" reads "Load model".</summary>
-    private (string Key, string Label)[] Steps =>
-        EngineCapabilities.Has(Instance.EngineType, EngineCapability.WarmupPhase)
-            ? AllSteps
-            : AllSteps.Where(s => s.Key != "warming_up").Select(s => s.Key == "loading" ? (s.Key, "Load model") : s).ToArray();
+    /// <summary>The steps for THIS instance's engine. "preparing_weights"/"preparing_drafter" are
+    /// Strata-only (see their rows in <see cref="AllSteps"/>) and get ticked Done without ever
+    /// running on vLLM/llama.cpp, so they're dropped for every other engine. llama.cpp also has no
+    /// warm-up phase and no weight-loading percentage (Findings 4), so it gets no "Warm up engine"
+    /// row -- otherwise that row would be ticked Done without ever having run -- and "Load weights"
+    /// reads "Load model".</summary>
+    private (string Key, string Label)[] Steps
+    {
+        get
+        {
+            var steps = Instance.EngineType == SourceType.Strata
+                ? AllSteps
+                : AllSteps.Where(s => s.Key is not ("preparing_weights" or "preparing_drafter")).ToArray();
+
+            return EngineCapabilities.Has(Instance.EngineType, EngineCapability.WarmupPhase)
+                ? steps
+                : steps.Where(s => s.Key != "warming_up").Select(s => s.Key == "loading" ? (s.Key, "Load model") : s).ToArray();
+        }
+    }
 
     private Phase _phase = Phase.Picking;
     private int _pickedModelId;
