@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Dashboard.Core.Models;
 
 namespace Dashboard.Infrastructure.Scrapers;
 
@@ -6,11 +7,11 @@ namespace Dashboard.Infrastructure.Scrapers;
 /// <c>GET /xenithium/v1/events</c> stream (Xenithium Integration doc, section 4.6 -- schema
 /// <c>xenithium.tick/1</c>, a real capture confirmed live: <c>{"schema":"xenithium.tick/1",...,
 /// "step_ms":{"p50":11.375,"p95":11.9375},"decode_floor_ms":4.769338066225166,
-/// "tokens_per_step":2.2439,"gen_tok_s":182.23,...}</c>). Reads <c>gen_tok_s</c>, the decode-step
-/// fields (<c>step_ms.p50</c>/<c>step_ms.p95</c>/<c>decode_floor_ms</c>) and
-/// <c>tokens_per_step</c> -- the things this integration has a use for; every other tick field
-/// (kv, queue, slots) is still left unread rather than threaded through a parser nothing
-/// consumes.</summary>
+/// "tokens_per_step":2.2439,"gen_tok_s":182.23,...,"slots":[...]}</c>). Reads <c>gen_tok_s</c>,
+/// the decode-step fields (<c>step_ms.p50</c>/<c>step_ms.p95</c>/<c>decode_floor_ms</c>),
+/// <c>tokens_per_step</c> and <c>slots</c> -- the things this integration has a use for; every
+/// other tick field (kv, queue) is still left unread rather than threaded through a parser
+/// nothing consumes.</summary>
 public static class XenithiumLiveTick
 {
     /// <summary>True and sets <paramref name="genTokensPerSecond"/> only for a tick event body
@@ -94,4 +95,62 @@ public static class XenithiumLiveTick
         }
         return false;
     }
+
+    /// <summary>True and sets <paramref name="slots"/> only for a tick event body that carries
+    /// a <c>slots</c> array (present even when empty: zero active streams is a real, valid
+    /// reading, not an absence). Each entry needs <c>slot</c>, <c>state</c>, <c>tokens</c> and
+    /// <c>context_tokens</c> to be kept -- these are never admin-gated per the doc; a malformed
+    /// entry missing any of them is skipped rather than failing the whole array. Every other
+    /// field is optional: <c>request_id</c>/<c>client</c> are admin-only (null on a non-admin
+    /// connection), and <c>tok_s</c>/<c>tokens_per_step</c>/<c>ttft_ms</c>/<c>prefill_*</c> can
+    /// genuinely be absent (e.g. a slot still in prefill has no tok/s yet).</summary>
+    public static bool TryParseSlots(string eventDataJson, out IReadOnlyList<XenithiumSlot> slots)
+    {
+        slots = Array.Empty<XenithiumSlot>();
+        try
+        {
+            using var doc = JsonDocument.Parse(eventDataJson);
+            if (!doc.RootElement.TryGetProperty("slots", out var array) || array.ValueKind != JsonValueKind.Array)
+                return false;
+
+            var parsed = new List<XenithiumSlot>(array.GetArrayLength());
+            foreach (var e in array.EnumerateArray())
+            {
+                if (e.ValueKind is not JsonValueKind.Object) continue;
+                if (!e.TryGetProperty("slot", out var slotEl) || slotEl.ValueKind is not JsonValueKind.Number || !slotEl.TryGetInt32(out var slot)) continue;
+                if (!e.TryGetProperty("state", out var stateEl) || stateEl.ValueKind is not JsonValueKind.String) continue;
+                if (!e.TryGetProperty("tokens", out var tokensEl) || tokensEl.ValueKind is not JsonValueKind.Number || !tokensEl.TryGetInt32(out var tokens)) continue;
+                if (!e.TryGetProperty("context_tokens", out var ctxEl) || ctxEl.ValueKind is not JsonValueKind.Number || !ctxEl.TryGetInt32(out var ctx)) continue;
+
+                parsed.Add(new XenithiumSlot(
+                    Slot: slot,
+                    State: stateEl.GetString() ?? "",
+                    Tokens: tokens,
+                    ContextTokens: ctx,
+                    TokS: TryGetOptionalDouble(e, "tok_s"),
+                    TokensPerStep: TryGetOptionalDouble(e, "tokens_per_step"),
+                    TtftMs: TryGetOptionalDouble(e, "ttft_ms"),
+                    RequestId: TryGetOptionalString(e, "request_id"),
+                    Client: TryGetOptionalString(e, "client"),
+                    PrefillTokens: TryGetOptionalInt(e, "prefill_tokens"),
+                    PrefillTotalTokens: TryGetOptionalInt(e, "prefill_total_tokens")));
+            }
+            slots = parsed;
+            return true;
+        }
+        catch (JsonException)
+        {
+            // Not a JSON object (or a mid-stream partial line) -- not a tick we can read.
+        }
+        return false;
+    }
+
+    private static double? TryGetOptionalDouble(JsonElement obj, string name) =>
+        obj.TryGetProperty(name, out var v) && v.ValueKind is JsonValueKind.Number && v.TryGetDouble(out var d) ? d : null;
+
+    private static int? TryGetOptionalInt(JsonElement obj, string name) =>
+        obj.TryGetProperty(name, out var v) && v.ValueKind is JsonValueKind.Number && v.TryGetInt32(out var i) ? i : null;
+
+    private static string? TryGetOptionalString(JsonElement obj, string name) =>
+        obj.TryGetProperty(name, out var v) && v.ValueKind is JsonValueKind.String ? v.GetString() : null;
 }

@@ -1,3 +1,4 @@
+using Dashboard.Core.Models;
 using Dashboard.Infrastructure.Scrapers;
 
 namespace Dashboard.Core.Tests;
@@ -111,5 +112,51 @@ public class XenithiumLiveTickCacheTests
         cache.SetTokensPerStep("instance-1", 2.2439, now);
 
         Assert.Null(cache.TryGetTokensPerStep("instance-1", now + XenithiumLiveTickCache.GraceWindow + TimeSpan.FromSeconds(1)));
+    }
+
+    private static readonly XenithiumSlot Slot0 = new(0, "decode", 124, 534, 199.16, 2.21, 37.14, "chatcmpl-3d3c6592", "127.0.0.1", null, null);
+
+    [Fact]
+    public void TryGetSlots_ReturnsNull_ForASourceIdThatWasNeverSet()
+    {
+        var cache = new XenithiumLiveTickCache();
+        Assert.Null(cache.TryGetSlots("instance-1", DateTime.UtcNow));
+    }
+
+    [Fact]
+    public void TryGetSlots_ReturnsTheLatestValue_WithinTheGraceWindow()
+    {
+        var cache = new XenithiumLiveTickCache();
+        var now = DateTime.UtcNow;
+        cache.SetSlots("instance-1", [Slot0], now);
+
+        var result = cache.TryGetSlots("instance-1", now + TimeSpan.FromSeconds(1));
+
+        Assert.NotNull(result);
+        Assert.Single(result);
+        Assert.Equal(0, result![0].Slot);
+    }
+
+    [Fact]
+    public void TryGetSlots_ReturnsNull_OnceTheGraceWindowHasPassed()
+    {
+        var cache = new XenithiumLiveTickCache();
+        var now = DateTime.UtcNow;
+        cache.SetSlots("instance-1", [Slot0], now);
+
+        Assert.Null(cache.TryGetSlots("instance-1", now + XenithiumLiveTickCache.GraceWindow + TimeSpan.FromSeconds(1)));
+    }
+
+    [Fact]
+    public void TryGetSlots_KeepsAnEmptyList_AsARealZeroStreamsReading()
+    {
+        var cache = new XenithiumLiveTickCache();
+        var now = DateTime.UtcNow;
+        cache.SetSlots("instance-1", [], now);
+
+        var result = cache.TryGetSlots("instance-1", now);
+
+        Assert.NotNull(result);
+        Assert.Empty(result!);
     }
 }

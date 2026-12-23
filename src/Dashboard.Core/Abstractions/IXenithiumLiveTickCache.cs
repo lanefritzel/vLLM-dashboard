@@ -36,4 +36,13 @@ public interface IXenithiumLiveTickCache
     /// has never been one or the last one is older than the grace window -- same hold-briefly
     /// rule as <see cref="TryGet"/>.</summary>
     double? TryGetTokensPerStep(string sourceId, DateTime nowUtc);
+
+    /// <summary>Records the latest <c>slots</c> reading for this source id -- every active
+    /// generation stream Xenithium's own console table shows, as of this tick.</summary>
+    void SetSlots(string sourceId, IReadOnlyList<Dashboard.Core.Models.XenithiumSlot> slots, DateTime atUtc);
+
+    /// <summary>The latest <c>slots</c> reading for this source id, or null if there has never
+    /// been one or the last one is older than the grace window -- same hold-briefly rule as
+    /// <see cref="TryGet"/>. An empty (non-null) list is a real reading: zero active streams.</summary>
+    IReadOnlyList<Dashboard.Core.Models.XenithiumSlot>? TryGetSlots(string sourceId, DateTime nowUtc);
 }

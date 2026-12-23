@@ -128,14 +128,18 @@ public sealed class XenithiumLiveTickHostedService : IHostedService, IDisposable
         {
             try
             {
-                await _reader.RunAsync(engineBaseUrl, (tokS, p50Ms, p95Ms, floorMs, tokensPerStep, atUtc) =>
-                {
-                    _cache.Set(sourceId, tokS, atUtc);
-                    if (p50Ms is not null && p95Ms is not null && floorMs is not null)
-                        _cache.SetDecodeStep(sourceId, p50Ms.Value, p95Ms.Value, floorMs.Value, atUtc);
-                    if (tokensPerStep is not null)
-                        _cache.SetTokensPerStep(sourceId, tokensPerStep.Value, atUtc);
-                }, token);
+                await _reader.RunAsync(
+                    engineBaseUrl,
+                    (tokS, p50Ms, p95Ms, floorMs, tokensPerStep, atUtc) =>
+                    {
+                        _cache.Set(sourceId, tokS, atUtc);
+                        if (p50Ms is not null && p95Ms is not null && floorMs is not null)
+                            _cache.SetDecodeStep(sourceId, p50Ms.Value, p95Ms.Value, floorMs.Value, atUtc);
+                        if (tokensPerStep is not null)
+                            _cache.SetTokensPerStep(sourceId, tokensPerStep.Value, atUtc);
+                    },
+                    (slots, atUtc) => _cache.SetSlots(sourceId, slots, atUtc),
+                    token);
             }
             catch (OperationCanceledException)
             {

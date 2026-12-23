@@ -36,6 +36,8 @@ public class MetricsSourceFactoryTests
         public (double P50Ms, double P95Ms, double FloorMs)? TryGetDecodeStep(string sourceId, DateTime nowUtc) => null;
         public void SetTokensPerStep(string sourceId, double tokensPerStep, DateTime atUtc) { }
         public double? TryGetTokensPerStep(string sourceId, DateTime nowUtc) => null;
+        public void SetSlots(string sourceId, IReadOnlyList<XenithiumSlot> slots, DateTime atUtc) { }
+        public IReadOnlyList<XenithiumSlot>? TryGetSlots(string sourceId, DateTime nowUtc) => null;
     }
 
     private static MetricsSourceFactory NewFactory(HttpMessageHandler handler) =>

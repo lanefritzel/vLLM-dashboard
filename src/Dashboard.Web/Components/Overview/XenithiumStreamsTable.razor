@@ -1,0 +1,92 @@
+@* EngineCapability.PerStreamTable: one row per active generation stream, straight off
+   Xenithium's own SSE tick slots[] array (Xenithium Integration doc, section 4.6). The tick
+   stream is already kept alive and cached by XenithiumLiveTickHostedService for the ordinary
+   metrics merge (XenithiumPrometheusSource) -- this component just polls that same cache on
+   its own short timer, the same "read an already-updated in-memory cache on a timer" shape as
+   StrataExpertMap's own traffic strip, but with no extra HTTP round trip since the SSE reader
+   already did it. *@
+@using Dashboard.Core.Abstractions
+@using Dashboard.Core.Models
+@using Dashboard.Infrastructure.Persistence.V2
+@implements IAsyncDisposable
+@inject IXenithiumLiveTickCache LiveTicks
+
+<UiPanel Title="Active streams" Description="One row per generation in flight, read straight off Xenithium's own live tick stream.">
+    @if (_slots is null)
+    {
+        <p class="text-muted small">Waiting for the first tick…</p>
+    }
+    else if (_slots.Count == 0)
+    {
+        <EmptyState Variant="no-data" Title="No active streams" Description="Nothing is generating on this instance right now." />
+    }
+    else
+    {
+        <TableShell Caption="Active streams" ColumnCount="7">
+            <Header>
+                <th scope="col">Slot</th>
+                <th scope="col">State</th>
+                <th scope="col">Context used</th>
+                <th scope="col">tok/s</th>
+                <th scope="col">tokens/step</th>
+                <th scope="col">TTFT</th>
+                <th scope="col">Client</th>
+            </Header>
+            <ChildContent>
+                @foreach (var slot in _slots)
+                {
+                    <tr>
+                        <td>@slot.Slot</td>
+                        <td><StatusPill Status="@slot.State" Size="sm" /></td>
+                        <td>@slot.ContextTokens.ToString("N0") tok</td>
+                        <td>@FmtNum(slot.TokS)</td>
+                        <td>@FmtNum(slot.TokensPerStep)</td>
+                        <td>@FmtMs(slot.TtftMs)</td>
+                        <td>@(slot.Client ?? "—")</td>
+                    </tr>
+                }
+            </ChildContent>
+        </TableShell>
+    }
+</UiPanel>
+
+@code {
+    [Parameter, EditorRequired] public Instance Instance { get; set; } = null!;
+
+    // Ticks arrive every 500ms (interval_ms the reader requests); polling the cache at the
+    // same cadence keeps the table current without reading it more often than it can change.
+    private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(500);
+
+    private System.Threading.Timer? _timer;
+    private bool _disposed;
+    private string _sourceId = "";
+    private IReadOnlyList<XenithiumSlot>? _slots;
+
+    protected override void OnInitialized()
+    {
+        _sourceId = InstanceSourceId.For(Instance.Id);
+        _timer = new System.Threading.Timer(_ => _ = PollAsync(), null, TimeSpan.Zero, PollInterval);
+    }
+
+    // The cache read itself is a synchronous in-memory lookup (no HTTP, unlike
+    // StrataExpertMap's traffic-strip poll) -- only the circuit dispatch below is async.
+    private async Task PollAsync()
+    {
+        if (_disposed) return;
+        var read = LiveTicks.TryGetSlots(_sourceId, DateTime.UtcNow);
+        try
+        {
+            await InvokeAsync(() => { _slots = read; StateHasChanged(); });
+        }
+        catch (ObjectDisposedException) { } // circuit/component gone between the read and the dispatch
+    }
+
+    private static string FmtNum(double? v) => v is { } x ? x.ToString("0.#") : "—";
+    private static string FmtMs(double? v) => v is { } x ? $"{x:0} ms" : "—";
+
+    public ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        return _timer?.DisposeAsync() ?? ValueTask.CompletedTask;
+    }
+}

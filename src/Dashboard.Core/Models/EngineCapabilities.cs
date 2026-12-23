@@ -55,6 +55,10 @@ public static class EngineCapabilities
         // lookup, section 1) and its /metrics carries the same vllm:spec_decode_* counters,
         // confirmed live (section 4.2: "mtp, depth 2, position 1 drafted 110,781 accepted
         // 86,678").
+        // PerStreamTable true: its own SSE tick stream carries a slots[] array (section 4.6,
+        // a real busy-tick capture) -- one row per active generation stream, with per-stream
+        // tok/s, context used, tokens/step, TTFT and client. No other engine's tick/metrics
+        // stream reports anything equivalent, so this stays Xenithium-only.
         [SourceType.Xenithium] = new()
         {
             EngineCapability.KvCacheUsage,
@@ -62,6 +66,7 @@ public static class EngineCapabilities
             EngineCapability.TtftPercentile,
             EngineCapability.DecodeStepPercentile,
             EngineCapability.SpecDecode,
+            EngineCapability.PerStreamTable,
         },
     };
 
@@ -190,4 +195,9 @@ public enum EngineCapability
     /// capture fixture -- see EngineCapabilities' own comment on its Strata entry). llama.cpp
     /// never reaches this parser at all, so it stays false.</summary>
     SpecDecode,
+    /// <summary>Whether this engine's own SSE tick stream reports a per-active-stream table
+    /// (slot, state, context used, per-stream tok/s, tokens/step, TTFT, client) -- Xenithium-
+    /// only (section 4.6's slots[] array); no other engine's tick/metrics stream carries an
+    /// equivalent per-stream breakdown.</summary>
+    PerStreamTable,
 }

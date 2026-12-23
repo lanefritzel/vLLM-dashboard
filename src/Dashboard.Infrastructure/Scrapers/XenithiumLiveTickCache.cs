@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Dashboard.Core.Abstractions;
+using Dashboard.Core.Models;
 
 namespace Dashboard.Infrastructure.Scrapers;
 
@@ -19,6 +20,7 @@ public sealed class XenithiumLiveTickCache : IXenithiumLiveTickCache
     private readonly ConcurrentDictionary<string, (double TokS, DateTime AtUtc)> _latest = new();
     private readonly ConcurrentDictionary<string, (double P50Ms, double P95Ms, double FloorMs, DateTime AtUtc)> _latestDecodeStep = new();
     private readonly ConcurrentDictionary<string, (double TokensPerStep, DateTime AtUtc)> _latestTokensPerStep = new();
+    private readonly ConcurrentDictionary<string, (IReadOnlyList<XenithiumSlot> Slots, DateTime AtUtc)> _latestSlots = new();
 
     public void Set(string sourceId, double genTokensPerSecond, DateTime atUtc) =>
         _latest[sourceId] = (genTokensPerSecond, atUtc);
@@ -42,5 +44,13 @@ public sealed class XenithiumLiveTickCache : IXenithiumLiveTickCache
     public double? TryGetTokensPerStep(string sourceId, DateTime nowUtc) =>
         _latestTokensPerStep.TryGetValue(sourceId, out var entry) && nowUtc - entry.AtUtc < GraceWindow
             ? entry.TokensPerStep
+            : null;
+
+    public void SetSlots(string sourceId, IReadOnlyList<XenithiumSlot> slots, DateTime atUtc) =>
+        _latestSlots[sourceId] = (slots, atUtc);
+
+    public IReadOnlyList<XenithiumSlot>? TryGetSlots(string sourceId, DateTime nowUtc) =>
+        _latestSlots.TryGetValue(sourceId, out var entry) && nowUtc - entry.AtUtc < GraceWindow
+            ? entry.Slots
             : null;
 }

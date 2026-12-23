@@ -265,6 +265,12 @@ else
         <StrataExpertMap Instance="@_instance" />
     }
 
+    @if (EngineCapabilities.Has(_instance.EngineType, EngineCapability.PerStreamTable))
+    {
+        <div style="height: var(--ui-space-4);"></div>
+        <XenithiumStreamsTable Instance="@_instance" />
+    }
+
     @if (_recentDeployments.Count > 0)
     {
         <div style="height: var(--ui-space-4);"></div>
