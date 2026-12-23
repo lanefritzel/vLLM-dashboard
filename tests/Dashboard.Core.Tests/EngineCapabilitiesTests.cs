@@ -103,23 +103,18 @@ public class EngineCapabilitiesTests
         }
     }
 
-    /// <summary>S4.1 gave Strata a real arg builder (StrataEngineBuilder), so every option in
-    /// the picker had one -- until Xenithium (Xenithium Integration doc, section 8's DECIDED
-    /// hybrid/console-API-client architecture): the dashboard never spawns xenithium-server
-    /// itself, so there is no argv for it to build, and ArgBuilderFactory.Create deliberately
-    /// throws NotSupportedException for it rather than fabricate one with nothing to run.</summary>
+    /// <summary>S4.1 gave Strata a real arg builder (StrataEngineBuilder); Xenithium gets one
+    /// too (XenithiumEngineBuilder) even though the dashboard never spawns xenithium-server
+    /// itself (Xenithium Supervisor Integration -- Scoping doc) -- ArgBuilderResult's
+    /// (argv, env) shape is reused as the encoding its console-API-client deploy path needs
+    /// (argv = ["--model-id", id], env = XEN_* settings) rather than special-casing
+    /// SwapService with a parallel return type.</summary>
     [Fact]
     public void EveryOption_HasAnArgBuilder()
     {
-        foreach (var o in EngineCapabilities.Options.Where(o => o.Type != SourceType.Xenithium))
+        foreach (var o in EngineCapabilities.Options)
             Assert.Equal(o.Type, new ArgBuilderFactory().Create(o.Type).Engine);
     }
-
-    /// <summary>Xenithium's own mirror of the test above: no argv builder exists for it, by
-    /// design (see that test's doc comment).</summary>
-    [Fact]
-    public void Xenithium_HasNoArgBuilder_ByDesign() =>
-        Assert.Throws<NotSupportedException>(() => new ArgBuilderFactory().Create(SourceType.Xenithium));
 
     /// <summary>S3.2's flag (Overview reads it to disable deploy/stop/restart/swap for an
     /// attached instance) -- S4 flipped Strata to hosted, so no engine is attach-only today.</summary>
