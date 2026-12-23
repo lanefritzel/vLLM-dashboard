@@ -56,6 +56,10 @@ ADMIN_BIND_HOST = os.environ.get("ADMIN_BIND_HOST", "127.0.0.1")
 DASHBOARD_EVENT_URL = os.environ.get("DASHBOARD_EVENT_URL")  # unset -- event push disabled cleanly (P03c)
 HF_TOKEN = os.environ.get("HF_TOKEN")  # P08: env var only, never the DB or an API body
 MODELS_ROOT = os.environ.get("MODELS_ROOT", "/models")  # compose mounts the host models root here
+# Only read for ENGINE=xenithium -- the console runs on this same host (network_mode: host),
+# so the default loopback URL reaches it with zero config in the common case.
+XEN_CONSOLE_URL = os.environ.get("XEN_CONSOLE_URL", "http://127.0.0.1:8800")
+XEN_CONSOLE_TOKEN = os.environ.get("XEN_CONSOLE_TOKEN", "")
 
 
 async def run_boot_sequence(deploy_runner: DeployRunner, process_manager: ProcessManager, state_store: StateStore) -> None:
@@ -111,7 +115,15 @@ async def main_async() -> None:
     print(f"supervisor: GPU backend detected -- {gpu_backend.vendor}", flush=True)
     engine = engine_from_env(os.environ)  # ENGINE env var, default vllm (P2)
     print(f"supervisor: engine -- {engine}", flush=True)
-    deploy_runner = DeployRunner(process_manager, state_store, event_pusher, gpu_backend, engine=engine)
+    deploy_runner = DeployRunner(
+        process_manager,
+        state_store,
+        event_pusher,
+        gpu_backend,
+        engine=engine,
+        xenithium_console_url=XEN_CONSOLE_URL,
+        xenithium_console_token=XEN_CONSOLE_TOKEN,
+    )
     download_manager = DownloadManager(HfClient(token=HF_TOKEN), models_root=MODELS_ROOT)
 
     await run_boot_sequence(deploy_runner, process_manager, state_store)

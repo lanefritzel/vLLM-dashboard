@@ -68,13 +68,13 @@ public static class ComposeSnippet
         if (!EngineCapabilities.Options.Any(o => o.Type == r.Engine))
             throw new NotSupportedException($"No supervisor image exists for engine '{r.Engine}'.");
 
-        // Xenithium Integration doc, section 8/12.8: under the hybrid/console-API-client
-        // architecture, the dashboard never builds or runs Xenithium itself -- the console
-        // already running on its host owns that. There is no Dockerfile/compose service to
-        // generate; the onboarding text instead says how to point an instance at the console
-        // that's already there.
+        // Xenithium Integration doc, section 8/12.8, revised after the Supervisor Integration
+        // Scoping doc's decisions A-E: the dashboard's per-instance-supervisor-container
+        // design isn't special-cased away for this one engine. A lightweight supervisor still
+        // runs here -- it just never spawns the engine itself, it makes console-API calls
+        // through XenithiumSession instead (Dockerfile.xenithium has no engine binary at all).
         if (r.Engine == SourceType.Xenithium)
-            return GenerateXenithiumNote(r);
+            return GenerateXenithiumService(r);
 
         var vllm = r.Engine == SourceType.Vllm;
         var strata = r.Engine == SourceType.Strata;
@@ -138,22 +138,48 @@ public static class ComposeSnippet
         return string.Join("\n", lines) + "\n";
     }
 
-    /// <summary>No compose service: Xenithium's own console (already running on its host,
-    /// section 2) is the process owner. This instance just needs to point at it -- the
-    /// console's address and its <c>XEN_CONSOLE_TOKEN</c> (section 4.10), plus the engine's own
-    /// port for the normal metrics scrape (section 4.2).</summary>
-    private static string GenerateXenithiumNote(ComposeSnippetRequest r) => string.Join("\n",
-    [
-        "# Xenithium has no supervisor to build or run here -- its own web console",
-        "# (xenithium-launch --web) already owns the model server's lifecycle on its host.",
-        "#",
-        "# Point this instance at that console instead of adding a compose service:",
-        "#   - Engine instance's host/port: the console's own address (default port 8800)",
-        "#   - Console token: XEN_CONSOLE_TOKEN from that host's config/console.env",
-        "#     (or run `scripts/console.sh token` on that host to print it)",
-        "#   - Metrics URL: the engine's own port (default 8087) -- scraped directly,",
-        "#     unchanged from how every other engine's /metrics is read",
-    ]) + "\n";
+    /// <summary>A real compose service, same shape as every other engine's -- but it builds
+    /// <c>Dockerfile.xenithium</c> (no engine binary at all) and never touches the GPU itself,
+    /// so it carries none of the device/ipc/privileged lines the process-spawning engines need.
+    /// It makes console-API calls through XenithiumSession instead of spawning a child, and
+    /// never mounts the models root -- the console already resolves model paths on its own
+    /// host. <c>XEN_CONSOLE_URL</c>/<c>XEN_CONSOLE_TOKEN</c> point it at that console (default
+    /// port 8800; token from that host's <c>config/console.env</c>).</summary>
+    private static string GenerateXenithiumService(ComposeSnippetRequest r)
+    {
+        var stateVolume = r.ServiceName + "-state";
+        var lines = new List<string>
+        {
+            $"  {r.ServiceName}:",
+            "    build:",
+            $"      context: {r.BuildContext}",
+            "      dockerfile: Dockerfile.xenithium",
+        };
+
+        if (r.ContainerName is { Length: > 0 })
+            lines.Add($"    container_name: {r.ContainerName}");
+        lines.Add("    restart: unless-stopped");
+        // Reaches the console at its own loopback address with zero extra config when the
+        // console also runs host-networked on this host. No devices/ipc/privileged: this
+        // container never touches the GPU itself, only the console's HTTP API.
+        lines.Add("    network_mode: host");
+        lines.Add("    init: true");
+
+        lines.Add("    volumes:");
+        lines.Add($"      - {stateVolume}:/state");
+
+        lines.Add("    environment:");
+        lines.Add($"      ADMIN_PORT: \"{r.AdminPort}\"");
+        if (r.DashboardEventUrl is { Length: > 0 })
+            lines.Add($"      DASHBOARD_EVENT_URL: \"{r.DashboardEventUrl}\"");
+        lines.Add("      XEN_CONSOLE_URL: \"http://127.0.0.1:8800\"  # the console's own address, if different");
+        lines.Add("      XEN_CONSOLE_TOKEN: \"<XEN_CONSOLE_TOKEN from that host's config/console.env>\"");
+
+        lines.Add("");
+        lines.Add("# Also add to your top-level `volumes:` section:");
+        lines.Add($"#   {stateVolume}:");
+        return string.Join("\n", lines) + "\n";
+    }
 
     private static void AppendBuildArgs(List<string> lines, ComposeSnippetRequest r, SourceType engine)
     {

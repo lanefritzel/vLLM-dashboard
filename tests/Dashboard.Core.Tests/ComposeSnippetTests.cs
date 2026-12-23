@@ -163,10 +163,7 @@ public class ComposeSnippetTests
     [Fact]
     public void EveryEngineAndGpuCombination_ProducesASnippet_SameInputsSameText()
     {
-        // Xenithium (Xenithium Integration doc, section 8/12.8) has no compose service at all --
-        // there is nothing for the dashboard to build or run, so it has no ADMIN_PORT either.
-        // Checked separately, below.
-        foreach (var option in EngineCapabilities.Options.Where(o => o.Type != SourceType.Xenithium))
+        foreach (var option in EngineCapabilities.Options)
             foreach (var gpu in Enum.GetValues<GpuVendor>())
             {
                 var a = ComposeSnippet.Generate(Req(option.Type, gpu));
@@ -176,14 +173,20 @@ public class ComposeSnippetTests
     }
 
     [Fact]
-    public void Xenithium_HasNoComposeService_ItPointsAtTheExistingConsoleInstead()
+    public void Xenithium_HasALightweightPassthroughSupervisor_NoGpuLinesOrModelsMount()
     {
-        var text = ComposeSnippet.Generate(Req(SourceType.Xenithium, GpuVendor.None));
+        var text = ComposeSnippet.Generate(Req(SourceType.Xenithium, GpuVendor.Intel));
 
-        Assert.DoesNotContain("ADMIN_PORT", text);
-        Assert.DoesNotContain("build:", text);
+        Assert.StartsWith("  supervisor:\n", text);
+        Assert.Contains("dockerfile: Dockerfile.xenithium", text);
+        Assert.Contains("ADMIN_PORT", text);
         Assert.Contains("XEN_CONSOLE_TOKEN", text);
-        Assert.Equal(text, ComposeSnippet.Generate(Req(SourceType.Xenithium, GpuVendor.None)));
+        Assert.Contains("XEN_CONSOLE_URL", text);
+        Assert.DoesNotContain("ipc: host", text);
+        Assert.DoesNotContain("privileged", text);
+        Assert.DoesNotContain("devices:", text);
+        Assert.DoesNotContain(":/models:ro", text);
+        Assert.Equal(text, ComposeSnippet.Generate(Req(SourceType.Xenithium, GpuVendor.Intel)));
     }
 
     [Fact]

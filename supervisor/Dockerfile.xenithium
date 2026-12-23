@@ -1,0 +1,23 @@
+# Xenithium flavour of the supervisor image: unlike ./Dockerfile, ./Dockerfile.llamacpp and
+# ./Dockerfile.strata, there is no engine binary to layer anything onto here at all -- Xenithium's
+# own console process (running separately, outside this container) already owns the model
+# server's lifecycle. This container is a lightweight passthrough: it runs the same supervisor
+# code as every other engine, but XenithiumSession makes HTTP calls into that console's API
+# instead of spawning a subprocess. A plain python:3.12-slim base already ships pip, so none of
+# the venv/apt dance the llama.cpp and Strata flavours need (their base images lack it) applies.
+FROM python:3.12-slim
+
+WORKDIR /app
+COPY requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY entrypoint.sh /entrypoint.sh
+COPY supervisor.py /app/supervisor.py
+COPY supervisor/   /app/supervisor/
+RUN chmod +x /entrypoint.sh
+
+# Tells supervisor.py which startup tracker / served-name resolution / status block to use --
+# routes it to _run_xenithium_deploy instead of the process-spawning path every other engine takes.
+ENV ENGINE=xenithium
+
+ENTRYPOINT ["/entrypoint.sh"]
