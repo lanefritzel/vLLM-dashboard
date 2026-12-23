@@ -51,6 +51,9 @@ public sealed class MetricsAggregator : IMetricsAggregator
             PreemptionsTotal = raw.PreemptionsTotal is null ? null : (long)raw.PreemptionsTotal.Value,
             LiveTokensPerSec = raw.LiveTokensPerSec,
             LiveState = raw.LiveState,
+            DecodeStepP50Ms = raw.DecodeStepP50Ms,
+            DecodeStepP95Ms = raw.DecodeStepP95Ms,
+            DecodeFloorMs = raw.DecodeFloorMs,
             Up = true,
         };
     }

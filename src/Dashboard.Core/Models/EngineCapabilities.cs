@@ -36,7 +36,16 @@ public static class EngineCapabilities
         // TuningDials/ActivationMap false: no vLLM-style sizing block or activation-map plugin.
         // TtftPercentile true: /metrics emits the same time_to_first_token_seconds_bucket
         // series as vLLM (section 4.2), which PrometheusParser already estimates p95 from.
-        [SourceType.Xenithium] = new() { EngineCapability.KvCacheUsage, EngineCapability.WarmupPhase, EngineCapability.TtftPercentile },
+        // DecodeStepPercentile true: its own SSE tick stream (section 4.6) carries step_ms
+        // p50/p95 and decode_floor_ms directly -- no other engine's tick/metrics stream has
+        // an equivalent reading, so this stays Xenithium-only.
+        [SourceType.Xenithium] = new()
+        {
+            EngineCapability.KvCacheUsage,
+            EngineCapability.WarmupPhase,
+            EngineCapability.TtftPercentile,
+            EngineCapability.DecodeStepPercentile,
+        },
     };
 
     public static bool Has(SourceType engine, EngineCapability capability) =>
@@ -152,4 +161,9 @@ public enum EngineCapability
     /// dialect). llama.cpp never reaches that parser at all (its own chunk-timings-based
     /// source), so it stays false here rather than reporting a percentile it can't produce.</summary>
     TtftPercentile,
+    /// <summary>Whether this engine's own SSE tick stream reports per-decode-step timing
+    /// (<c>step_ms.p50</c>/<c>step_ms.p95</c>) alongside the hardware's decode floor
+    /// (<c>decode_floor_ms</c>) -- Xenithium-only (section 4.6); no other engine's live stream
+    /// or /metrics carries an equivalent per-step reading.</summary>
+    DecodeStepPercentile,
 }

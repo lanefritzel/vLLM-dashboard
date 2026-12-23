@@ -42,4 +42,47 @@ public class XenithiumLiveTickCacheTests
         Assert.Equal(100, cache.TryGet("instance-1", now));
         Assert.Equal(200, cache.TryGet("instance-2", now));
     }
+
+    [Fact]
+    public void TryGetDecodeStep_ReturnsNull_ForASourceIdThatWasNeverSet()
+    {
+        var cache = new XenithiumLiveTickCache();
+        Assert.Null(cache.TryGetDecodeStep("instance-1", DateTime.UtcNow));
+    }
+
+    [Fact]
+    public void TryGetDecodeStep_ReturnsTheLatestValue_WithinTheGraceWindow()
+    {
+        var cache = new XenithiumLiveTickCache();
+        var now = DateTime.UtcNow;
+        cache.SetDecodeStep("instance-1", 11.375, 11.9375, 4.77, now);
+
+        var result = cache.TryGetDecodeStep("instance-1", now + TimeSpan.FromSeconds(1));
+
+        Assert.NotNull(result);
+        Assert.Equal(11.375, result!.Value.P50Ms);
+        Assert.Equal(11.9375, result.Value.P95Ms);
+        Assert.Equal(4.77, result.Value.FloorMs);
+    }
+
+    [Fact]
+    public void TryGetDecodeStep_ReturnsNull_OnceTheGraceWindowHasPassed()
+    {
+        var cache = new XenithiumLiveTickCache();
+        var now = DateTime.UtcNow;
+        cache.SetDecodeStep("instance-1", 11.375, 11.9375, 4.77, now);
+
+        Assert.Null(cache.TryGetDecodeStep("instance-1", now + XenithiumLiveTickCache.GraceWindow + TimeSpan.FromSeconds(1)));
+    }
+
+    [Fact]
+    public void TryGetDecodeStep_IsIndependentOfTheGenTokSCache()
+    {
+        var cache = new XenithiumLiveTickCache();
+        var now = DateTime.UtcNow;
+        cache.Set("instance-1", 182.23, now);
+
+        Assert.Equal(182.23, cache.TryGet("instance-1", now));
+        Assert.Null(cache.TryGetDecodeStep("instance-1", now));
+    }
 }

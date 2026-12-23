@@ -5,9 +5,11 @@ namespace Dashboard.Infrastructure.Scrapers;
 /// <summary>Parses one SSE <c>tick</c> event's JSON body from Xenithium's own
 /// <c>GET /xenithium/v1/events</c> stream (Xenithium Integration doc, section 4.6 -- schema
 /// <c>xenithium.tick/1</c>, a real capture confirmed live: <c>{"schema":"xenithium.tick/1",...,
-/// "gen_tok_s":182.23,...}</c>). Deliberately reads only <c>gen_tok_s</c> -- the one field this
-/// integration currently has a use for (section 12.4); every other tick field (step_ms, kv,
-/// queue, slots) is left unread rather than threaded through a parser nothing consumes yet.</summary>
+/// "step_ms":{"p50":11.375,"p95":11.9375},"decode_floor_ms":4.769338066225166,...,
+/// "gen_tok_s":182.23,...}</c>). Reads <c>gen_tok_s</c> and the decode-step fields
+/// (<c>step_ms.p50</c>/<c>step_ms.p95</c>/<c>decode_floor_ms</c>) -- the two things this
+/// integration has a use for; every other tick field (kv, queue, slots) is still left unread
+/// rather than threaded through a parser nothing consumes.</summary>
 public static class XenithiumLiveTick
 {
     /// <summary>True and sets <paramref name="genTokensPerSecond"/> only for a tick event body
@@ -24,6 +26,38 @@ public static class XenithiumLiveTick
                 value.TryGetDouble(out var v))
             {
                 genTokensPerSecond = v;
+                return true;
+            }
+        }
+        catch (JsonException)
+        {
+            // Not a JSON object (or a mid-stream partial line) -- not a tick we can read.
+        }
+        return false;
+    }
+
+    /// <summary>True and sets all three out parameters only when the tick body carries a
+    /// numeric <c>step_ms.p50</c>, <c>step_ms.p95</c> and <c>decode_floor_ms</c> -- all three or
+    /// none, since a partial reading (e.g. a step time with no floor to compare it against)
+    /// isn't something the decode-step tile can show anything useful from.</summary>
+    public static bool TryParseDecodeStep(string eventDataJson, out double stepP50Ms, out double stepP95Ms, out double decodeFloorMs)
+    {
+        stepP50Ms = 0;
+        stepP95Ms = 0;
+        decodeFloorMs = 0;
+        try
+        {
+            using var doc = JsonDocument.Parse(eventDataJson);
+            if (doc.RootElement.TryGetProperty("step_ms", out var stepMs) &&
+                stepMs.ValueKind is JsonValueKind.Object &&
+                stepMs.TryGetProperty("p50", out var p50) && p50.ValueKind is JsonValueKind.Number && p50.TryGetDouble(out var p50v) &&
+                stepMs.TryGetProperty("p95", out var p95) && p95.ValueKind is JsonValueKind.Number && p95.TryGetDouble(out var p95v) &&
+                doc.RootElement.TryGetProperty("decode_floor_ms", out var floor) &&
+                floor.ValueKind is JsonValueKind.Number && floor.TryGetDouble(out var floorv))
+            {
+                stepP50Ms = p50v;
+                stepP95Ms = p95v;
+                decodeFloorMs = floorv;
                 return true;
             }
         }

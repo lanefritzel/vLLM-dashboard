@@ -22,4 +22,23 @@ public class XenithiumLiveTickTests
     [InlineData("")]
     public void TryParseGenTokS_ReturnsFalse_ForAnythingWithoutANumericGenTokS(string body) =>
         Assert.False(XenithiumLiveTick.TryParseGenTokS(body, out _));
+
+    [Fact]
+    public void TryParseDecodeStep_ReadsTheRealCapturedTickBody()
+    {
+        Assert.True(XenithiumLiveTick.TryParseDecodeStep(RealTickBody, out var p50, out var p95, out var floor));
+        Assert.Equal(11.375, p50);
+        Assert.Equal(11.9375, p95);
+        Assert.Equal(4.769338066225166, floor);
+    }
+
+    [Theory]
+    [InlineData("""{"schema":"xenithium.state/1","state":"serving"}""")] // a state event, not a tick
+    [InlineData("not json at all")]
+    [InlineData("""{"step_ms":{"p50":11.375,"p95":11.9375}}""")] // no decode_floor_ms
+    [InlineData("""{"decode_floor_ms":4.77}""")] // no step_ms
+    [InlineData("""{"step_ms":{"p50":11.375},"decode_floor_ms":4.77}""")] // step_ms missing p95
+    [InlineData("")]
+    public void TryParseDecodeStep_ReturnsFalse_ForAnythingMissingAnyOfTheThreeFields(string body) =>
+        Assert.False(XenithiumLiveTick.TryParseDecodeStep(body, out _, out _, out _));
 }

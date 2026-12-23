@@ -47,4 +47,11 @@ public sealed record MetricsSample
     // Null for an engine that doesn't report one (today: everything but Strata).
     public double? LiveTokensPerSec { get; init; }
     public string? LiveState { get; init; }
+
+    // Xenithium-only decode-step timing, straight from the snapshot like LiveTokensPerSec
+    // above -- already an instantaneous reading off the SSE tick stream, not something the
+    // aggregator rate-computes. Null for every other engine.
+    public double? DecodeStepP50Ms { get; init; }
+    public double? DecodeStepP95Ms { get; init; }
+    public double? DecodeFloorMs { get; init; }
 }

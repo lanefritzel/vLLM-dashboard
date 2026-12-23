@@ -18,4 +18,14 @@ public interface IXenithiumLiveTickCache
     /// as Dashboard.Web.Metrics.StrataLiveStateDisplay, so a momentary SSE drop doesn't flash
     /// the tile to empty.</summary>
     double? TryGet(string sourceId, DateTime nowUtc);
+
+    /// <summary>Records the latest decode-step reading for this source id (tick fields
+    /// <c>step_ms.p50</c>/<c>step_ms.p95</c>/<c>decode_floor_ms</c>) -- the only place Xenithium
+    /// reports per-step decode timing; there is no such gauge on <c>/metrics</c>.</summary>
+    void SetDecodeStep(string sourceId, double stepP50Ms, double stepP95Ms, double decodeFloorMs, DateTime atUtc);
+
+    /// <summary>The latest decode-step reading for this source id, or null if there has never
+    /// been one or the last one is older than the grace window -- same hold-briefly rule as
+    /// <see cref="TryGet"/>.</summary>
+    (double P50Ms, double P95Ms, double FloorMs)? TryGetDecodeStep(string sourceId, DateTime nowUtc);
 }

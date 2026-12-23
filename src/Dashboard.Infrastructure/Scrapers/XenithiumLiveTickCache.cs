@@ -17,6 +17,7 @@ public sealed class XenithiumLiveTickCache : IXenithiumLiveTickCache
     public static readonly TimeSpan GraceWindow = TimeSpan.FromSeconds(5);
 
     private readonly ConcurrentDictionary<string, (double TokS, DateTime AtUtc)> _latest = new();
+    private readonly ConcurrentDictionary<string, (double P50Ms, double P95Ms, double FloorMs, DateTime AtUtc)> _latestDecodeStep = new();
 
     public void Set(string sourceId, double genTokensPerSecond, DateTime atUtc) =>
         _latest[sourceId] = (genTokensPerSecond, atUtc);
@@ -24,5 +25,13 @@ public sealed class XenithiumLiveTickCache : IXenithiumLiveTickCache
     public double? TryGet(string sourceId, DateTime nowUtc) =>
         _latest.TryGetValue(sourceId, out var entry) && nowUtc - entry.AtUtc < GraceWindow
             ? entry.TokS
+            : null;
+
+    public void SetDecodeStep(string sourceId, double stepP50Ms, double stepP95Ms, double decodeFloorMs, DateTime atUtc) =>
+        _latestDecodeStep[sourceId] = (stepP50Ms, stepP95Ms, decodeFloorMs, atUtc);
+
+    public (double P50Ms, double P95Ms, double FloorMs)? TryGetDecodeStep(string sourceId, DateTime nowUtc) =>
+        _latestDecodeStep.TryGetValue(sourceId, out var entry) && nowUtc - entry.AtUtc < GraceWindow
+            ? (entry.P50Ms, entry.P95Ms, entry.FloorMs)
             : null;
 }

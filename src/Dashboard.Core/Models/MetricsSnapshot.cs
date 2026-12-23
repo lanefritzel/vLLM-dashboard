@@ -46,4 +46,10 @@ public sealed record MetricsSnapshot
     // that doesn't report one. See PrometheusParser.TryApply's note on strata:live_tok_s.
     public double? LiveTokensPerSec { get; init; }
     public string? LiveState { get; init; }
+
+    // Xenithium-only decode-step timing, merged in from its SSE tick stream the same way as
+    // LiveTokensPerSec above (there is no /metrics gauge for these). Null for every other engine.
+    public double? DecodeStepP50Ms { get; init; }
+    public double? DecodeStepP95Ms { get; init; }
+    public double? DecodeFloorMs { get; init; }
 }

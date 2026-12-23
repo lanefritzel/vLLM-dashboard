@@ -46,6 +46,22 @@ public class MetricsAggregatorTests
     }
 
     [Fact]
+    public void DecodeStepFields_PassThroughUnchanged_NotRateComputed()
+    {
+        // Already an instantaneous reading off Xenithium's SSE tick stream, not a counter --
+        // same passthrough shape as TtftP95Sec above.
+        var raw = new MetricsSnapshot
+        {
+            Ts = T1, Up = true, ModelName = "m",
+            DecodeStepP50Ms = 11.375, DecodeStepP95Ms = 11.9375, DecodeFloorMs = 4.77,
+        };
+        var sample = new MetricsAggregator().Aggregate(null, raw, T1);
+        Assert.Equal(11.375, sample.DecodeStepP50Ms!.Value, 1e-6);
+        Assert.Equal(11.9375, sample.DecodeStepP95Ms!.Value, 1e-6);
+        Assert.Equal(4.77, sample.DecodeFloorMs!.Value, 1e-6);
+    }
+
+    [Fact]
     public void Rate_CountersComputePerSecond()
     {
         var prev = new MetricsSnapshot { Ts = T0, Up = true, ModelName = "m", GenTokensTotal = 100, PromptTokensTotal = 50 };
