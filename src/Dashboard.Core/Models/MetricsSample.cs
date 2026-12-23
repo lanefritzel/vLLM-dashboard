@@ -33,6 +33,10 @@ public sealed record MetricsSample
 
     public double? PrefixHitRatio { get; init; }
     public long? PreemptionsTotal { get; init; }
+    // Speculative decoding: how many drafted tokens actually land, as a 0-1 ratio over the
+    // interval (same rate-over-counter-delta shape as PrefixHitRatio). Null for an engine that
+    // doesn't run or doesn't report speculative decoding (see EngineCapability.SpecDecode).
+    public double? DraftAcceptanceRatio { get; init; }
 
     public bool Up { get; init; }
     public string? Error { get; init; }
@@ -54,4 +58,5 @@ public sealed record MetricsSample
     public double? DecodeStepP50Ms { get; init; }
     public double? DecodeStepP95Ms { get; init; }
     public double? DecodeFloorMs { get; init; }
+    public double? TokensPerStep { get; init; }
 }

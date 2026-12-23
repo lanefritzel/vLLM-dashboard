@@ -23,13 +23,25 @@ public static class EngineCapabilities
             EngineCapability.WarmupPhase,
             EngineCapability.TuningDials,
             EngineCapability.TtftPercentile,
+            // vllm:spec_decode_* counters are a standard vLLM Prometheus metric family (its own
+            // speculative-decoding feature), independent of this particular integration.
+            EngineCapability.SpecDecode,
         },
         [SourceType.LlamaCpp] = new() { EngineCapability.KvCacheUsage },
         // S1.8's written TuningDials answer: empty, not a missing entry. The dials Strata has
         // today (S1.4) are runtime config keys, not the sizing-and-memory fields this flag
         // gates -- true would mean "render the vLLM sizing block," which would be wrong for
         // Strata until a dedicated dial editor exists.
-        [SourceType.Strata] = new() { EngineCapability.StrataRequestContextUsage, EngineCapability.TtftPercentile },
+        // SpecDecode true: the real Strata capture fixture (tests/fixtures/strata/
+        // metrics_prometheus.txt) carries non-zero vllm:spec_decode_num_draft_tokens_total
+        // (6135) and vllm:spec_decode_num_accepted_tokens_total (4061) -- MTP speculative
+        // decoding genuinely running and reported, not a guess from the metric name alone.
+        [SourceType.Strata] = new()
+        {
+            EngineCapability.StrataRequestContextUsage,
+            EngineCapability.TtftPercentile,
+            EngineCapability.SpecDecode,
+        },
         // Xenithium Integration doc, section 12.2: KvCacheUsage true (honest shared-pool gauge,
         // vllm:kv_cache_usage_perc on /metrics means the same thing here as for vLLM/llama.cpp);
         // WarmupPhase true (the console's own log/plan has one -- section 4.10/Appendix B).
@@ -39,12 +51,17 @@ public static class EngineCapabilities
         // DecodeStepPercentile true: its own SSE tick stream (section 4.6) carries step_ms
         // p50/p95 and decode_floor_ms directly -- no other engine's tick/metrics stream has
         // an equivalent reading, so this stays Xenithium-only.
+        // SpecDecode true: Xenithium supports speculative decoding natively (MTP/DFlash/
+        // lookup, section 1) and its /metrics carries the same vllm:spec_decode_* counters,
+        // confirmed live (section 4.2: "mtp, depth 2, position 1 drafted 110,781 accepted
+        // 86,678").
         [SourceType.Xenithium] = new()
         {
             EngineCapability.KvCacheUsage,
             EngineCapability.WarmupPhase,
             EngineCapability.TtftPercentile,
             EngineCapability.DecodeStepPercentile,
+            EngineCapability.SpecDecode,
         },
     };
 
@@ -166,4 +183,11 @@ public enum EngineCapability
     /// (<c>decode_floor_ms</c>) -- Xenithium-only (section 4.6); no other engine's live stream
     /// or /metrics carries an equivalent per-step reading.</summary>
     DecodeStepPercentile,
+    /// <summary>Whether this engine's /metrics carries the vllm:spec_decode_* counters
+    /// (num_draft_tokens_total, num_accepted_tokens_total) a draft-acceptance ratio is derived
+    /// from -- true for vLLM (the metric family's own origin), Xenithium (confirmed live,
+    /// Xenithium Integration doc section 4.2) and Strata (confirmed from a real non-zero
+    /// capture fixture -- see EngineCapabilities' own comment on its Strata entry). llama.cpp
+    /// never reaches this parser at all, so it stays false.</summary>
+    SpecDecode,
 }

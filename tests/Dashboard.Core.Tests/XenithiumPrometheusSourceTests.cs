@@ -84,4 +84,27 @@ public class XenithiumPrometheusSourceTests
         Assert.Null(snapshot.DecodeStepP95Ms);
         Assert.Null(snapshot.DecodeFloorMs);
     }
+
+    [Fact]
+    public async Task ScrapeAsync_MergesTheCachedTokensPerStep_OntoTheNormalSnapshot()
+    {
+        var cache = new XenithiumLiveTickCache();
+        cache.SetTokensPerStep("instance-1", 2.2439, DateTime.UtcNow);
+        var source = new XenithiumPrometheusSource("http://h:9999", "instance-1", new Factory(new StaticHandler(VllmStyleBody)), cache);
+
+        var snapshot = await source.ScrapeAsync();
+
+        Assert.Equal(2.2439, snapshot.TokensPerStep);
+    }
+
+    [Fact]
+    public async Task ScrapeAsync_LeavesTokensPerStepNull_WhenTheCacheHasNothingForThisSourceId()
+    {
+        var cache = new XenithiumLiveTickCache(); // never SetTokensPerStep for "instance-1"
+        var source = new XenithiumPrometheusSource("http://h:9999", "instance-1", new Factory(new StaticHandler(VllmStyleBody)), cache);
+
+        var snapshot = await source.ScrapeAsync();
+
+        Assert.Null(snapshot.TokensPerStep);
+    }
 }

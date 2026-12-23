@@ -89,6 +89,8 @@ internal sealed class PrometheusTextSource
             PreemptionsTotal = model.PreemptionsTotal,
             PrefixHitsTotal = model.PrefixHitsTotal,
             PrefixQueriesTotal = model.PrefixQueriesTotal,
+            SpecDraftTokensTotal = model.SpecDraftTokensTotal,
+            SpecAcceptedTokensTotal = model.SpecAcceptedTokensTotal,
             TtftSum = model.TtftSum,
             TtftCount = model.TtftCount,
             TtftP95Sec = model.TtftP95,

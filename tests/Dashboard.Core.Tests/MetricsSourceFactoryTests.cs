@@ -34,6 +34,8 @@ public class MetricsSourceFactoryTests
         public double? TryGet(string sourceId, DateTime nowUtc) => null;
         public void SetDecodeStep(string sourceId, double stepP50Ms, double stepP95Ms, double decodeFloorMs, DateTime atUtc) { }
         public (double P50Ms, double P95Ms, double FloorMs)? TryGetDecodeStep(string sourceId, DateTime nowUtc) => null;
+        public void SetTokensPerStep(string sourceId, double tokensPerStep, DateTime atUtc) { }
+        public double? TryGetTokensPerStep(string sourceId, DateTime nowUtc) => null;
     }
 
     private static MetricsSourceFactory NewFactory(HttpMessageHandler handler) =>

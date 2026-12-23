@@ -85,4 +85,31 @@ public class XenithiumLiveTickCacheTests
         Assert.Equal(182.23, cache.TryGet("instance-1", now));
         Assert.Null(cache.TryGetDecodeStep("instance-1", now));
     }
+
+    [Fact]
+    public void TryGetTokensPerStep_ReturnsNull_ForASourceIdThatWasNeverSet()
+    {
+        var cache = new XenithiumLiveTickCache();
+        Assert.Null(cache.TryGetTokensPerStep("instance-1", DateTime.UtcNow));
+    }
+
+    [Fact]
+    public void TryGetTokensPerStep_ReturnsTheLatestValue_WithinTheGraceWindow()
+    {
+        var cache = new XenithiumLiveTickCache();
+        var now = DateTime.UtcNow;
+        cache.SetTokensPerStep("instance-1", 2.2439, now);
+
+        Assert.Equal(2.2439, cache.TryGetTokensPerStep("instance-1", now + TimeSpan.FromSeconds(1)));
+    }
+
+    [Fact]
+    public void TryGetTokensPerStep_ReturnsNull_OnceTheGraceWindowHasPassed()
+    {
+        var cache = new XenithiumLiveTickCache();
+        var now = DateTime.UtcNow;
+        cache.SetTokensPerStep("instance-1", 2.2439, now);
+
+        Assert.Null(cache.TryGetTokensPerStep("instance-1", now + XenithiumLiveTickCache.GraceWindow + TimeSpan.FromSeconds(1)));
+    }
 }

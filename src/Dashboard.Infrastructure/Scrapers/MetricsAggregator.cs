@@ -48,12 +48,14 @@ public sealed class MetricsAggregator : IMetricsAggregator
             E2eAvgSec = HistAvg(prevRaw?.E2eSum, prevRaw?.E2eCount, raw.E2eSum, raw.E2eCount, Dt, validDt),
             QueueAvgSec = HistAvg(prevRaw?.QueueSum, prevRaw?.QueueCount, raw.QueueSum, raw.QueueCount, Dt, validDt),
             PrefixHitRatio = Ratio(prevRaw?.PrefixHitsTotal, prevRaw?.PrefixQueriesTotal, raw.PrefixHitsTotal, raw.PrefixQueriesTotal, Dt, validDt),
+            DraftAcceptanceRatio = Ratio(prevRaw?.SpecAcceptedTokensTotal, prevRaw?.SpecDraftTokensTotal, raw.SpecAcceptedTokensTotal, raw.SpecDraftTokensTotal, Dt, validDt),
             PreemptionsTotal = raw.PreemptionsTotal is null ? null : (long)raw.PreemptionsTotal.Value,
             LiveTokensPerSec = raw.LiveTokensPerSec,
             LiveState = raw.LiveState,
             DecodeStepP50Ms = raw.DecodeStepP50Ms,
             DecodeStepP95Ms = raw.DecodeStepP95Ms,
             DecodeFloorMs = raw.DecodeFloorMs,
+            TokensPerStep = raw.TokensPerStep,
             Up = true,
         };
     }

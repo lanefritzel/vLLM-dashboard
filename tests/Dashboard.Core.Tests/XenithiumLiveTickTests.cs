@@ -41,4 +41,19 @@ public class XenithiumLiveTickTests
     [InlineData("")]
     public void TryParseDecodeStep_ReturnsFalse_ForAnythingMissingAnyOfTheThreeFields(string body) =>
         Assert.False(XenithiumLiveTick.TryParseDecodeStep(body, out _, out _, out _));
+
+    [Fact]
+    public void TryParseTokensPerStep_ReadsTheRealCapturedTickBody()
+    {
+        Assert.True(XenithiumLiveTick.TryParseTokensPerStep(RealTickBody, out var tokensPerStep));
+        Assert.Equal(2.2439, tokensPerStep);
+    }
+
+    [Theory]
+    [InlineData("""{"schema":"xenithium.state/1","state":"serving"}""")] // a state event, not a tick
+    [InlineData("not json at all")]
+    [InlineData("""{"tokens_per_step":"not a number"}""")]
+    [InlineData("")]
+    public void TryParseTokensPerStep_ReturnsFalse_ForAnythingWithoutANumericTokensPerStep(string body) =>
+        Assert.False(XenithiumLiveTick.TryParseTokensPerStep(body, out _));
 }

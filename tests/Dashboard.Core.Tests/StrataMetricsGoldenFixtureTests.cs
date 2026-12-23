@@ -36,6 +36,8 @@ public class StrataMetricsGoldenFixtureTests
         // This capture was taken idle -- see StrataFieldMappingTests for the non-zero/non-idle cases.
         Assert.Equal(0.0, model.LiveTokensPerSec);
         Assert.Equal("idle", model.LiveState);
+        Assert.Equal(6135, model.SpecDraftTokensTotal);
+        Assert.Equal(4061, model.SpecAcceptedTokensTotal);
     }
 
     [Fact]
@@ -51,8 +53,8 @@ public class StrataMetricsGoldenFixtureTests
     [Fact]
     public void StrataCapture_UnknownNamesAreIgnoredNotGuessed()
     {
-        // The capture carries vllm:spec_decode_* and most strata:* names (gpu_util, cpu, etc.)
-        // alongside the mapped vllm:* names and the one mapped strata:* name. None of the
+        // The capture carries most strata:* names (gpu_util, cpu, etc.) alongside the mapped
+        // vllm:* and vllm:spec_decode_* names and the one mapped strata:* name. None of the
         // former are in PrometheusParser.TryApply, so they are dropped entirely -- never
         // approximated into a field the snapshot does have.
         var model = PrometheusParser.Parse(StrataFixtures.Read("metrics_prometheus.txt")).PickPrimary();
@@ -61,10 +63,12 @@ public class StrataMetricsGoldenFixtureTests
         // this capture (Running, Waiting, KvPct, PromptTokensTotal, GenTokensTotal, ReqCountTotal
         // via request_success_total, PrefixQueriesTotal, PrefixHitsTotal, PreemptionsTotal,
         // TtftSum, TtftCount, ItlSum, ItlCount, E2eSum, E2eCount) plus strata:live_tok_s (S2.7
-        // revisited) -- never inflated by the unmapped spec_decode_* or other strata:* lines,
-        // which outnumber them in the raw body. live_state isn't counted here: it's assigned
-        // straight onto the primary model after this loop, not through TryApply.
-        Assert.Equal(16, model!.PopulatedCount);
+        // revisited) plus the two vllm:spec_decode_* totals (confirmed live and non-zero in this
+        // capture: EngineCapability.SpecDecode's own comment) -- never inflated by the other,
+        // still-unmapped strata:* lines, which outnumber them in the raw body. live_state isn't
+        // counted here: it's assigned straight onto the primary model after this loop, not
+        // through TryApply.
+        Assert.Equal(18, model!.PopulatedCount);
     }
 
     [Fact]

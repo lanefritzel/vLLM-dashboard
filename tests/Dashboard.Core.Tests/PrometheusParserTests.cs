@@ -33,6 +33,22 @@ public class PrometheusParserTests
     }
 
     [Fact]
+    public void Parse_ReadsSpecDecodeCounters_SummedAcrossEngines()
+    {
+        var body =
+            "vllm:spec_decode_num_draft_tokens_total{model_name=\"m\",engine=\"0\"} 70000\n" +
+            "vllm:spec_decode_num_draft_tokens_total{model_name=\"m\",engine=\"1\"} 40781\n" +
+            "vllm:spec_decode_num_accepted_tokens_total{model_name=\"m\",engine=\"0\"} 56000\n" +
+            "vllm:spec_decode_num_accepted_tokens_total{model_name=\"m\",engine=\"1\"} 30678\n";
+
+        var result = PrometheusParser.Parse(body);
+
+        var m = result.Models["m"];
+        Assert.NotNull(m.SpecDraftTokensTotal); Assert.Equal(110781, m.SpecDraftTokensTotal!.Value, 1e-6);
+        Assert.NotNull(m.SpecAcceptedTokensTotal); Assert.Equal(86678, m.SpecAcceptedTokensTotal!.Value, 1e-6);
+    }
+
+    [Fact]
     public void Parse_EstimatesTtftP95_FromHistogramBuckets()
     {
         // 100 observations total; cumulative counts 50/90/100/100 at le 0.1/0.5/1.0/+Inf.

@@ -3,12 +3,12 @@ namespace Dashboard.Infrastructure.Scrapers;
 /// <summary>Holds one long-lived SSE connection to a single Xenithium instance's
 /// <c>GET /xenithium/v1/events?interval_ms=500</c> (Xenithium Integration doc, section 4.6) and
 /// calls <paramref name="onTick"/>'s equivalent (see <see cref="RunAsync"/>) for every tick it
-/// reads, passing along its decode-step fields too when the tick carries them (not every tick
-/// body is guaranteed to, so those three are nullable). Deliberately a single connection attempt
-/// per call -- reconnect policy (retry delay, giving up while an instance is inactive) belongs to
-/// the caller's loop (Dashboard.Web's own per-instance hosted service), same split as
-/// <see cref="Dashboard.Infrastructure.Scrapers.PrometheusTextSource"/> vs. its own caller's
-/// polling loop.</summary>
+/// reads, passing along its decode-step fields and tokens_per_step too when the tick carries
+/// them (not every tick body is guaranteed to, so those four are nullable). Deliberately a
+/// single connection attempt per call -- reconnect policy (retry delay, giving up while an
+/// instance is inactive) belongs to the caller's loop (Dashboard.Web's own per-instance hosted
+/// service), same split as <see cref="Dashboard.Infrastructure.Scrapers.PrometheusTextSource"/>
+/// vs. its own caller's polling loop.</summary>
 public sealed class XenithiumLiveTickReader
 {
     private readonly IHttpClientFactory _httpFactory;
@@ -21,7 +21,7 @@ public sealed class XenithiumLiveTickReader
     /// <summary>Connects once and reads until the stream ends, the server closes it, or
     /// <paramref name="ct"/> is cancelled. Throws on a connection failure -- the caller's loop
     /// decides how long to wait before trying again, same as every other engine's scrape loop.</summary>
-    public async Task RunAsync(string engineBaseUrl, Action<double, double?, double?, double?, DateTime> onTick, CancellationToken ct)
+    public async Task RunAsync(string engineBaseUrl, Action<double, double?, double?, double?, double?, DateTime> onTick, CancellationToken ct)
     {
         var url = engineBaseUrl.TrimEnd('/') + "/xenithium/v1/events?interval_ms=500";
         using var client = _httpFactory.CreateClient("xenithium-stream");
@@ -54,7 +54,8 @@ public sealed class XenithiumLiveTickReader
                     p95Ms = p95v;
                     floorMs = floorv;
                 }
-                onTick(tokS, p50Ms, p95Ms, floorMs, DateTime.UtcNow);
+                double? tokensPerStep = XenithiumLiveTick.TryParseTokensPerStep(payload, out var tpsv) ? tpsv : null;
+                onTick(tokS, p50Ms, p95Ms, floorMs, tokensPerStep, DateTime.UtcNow);
             }
         }
     }

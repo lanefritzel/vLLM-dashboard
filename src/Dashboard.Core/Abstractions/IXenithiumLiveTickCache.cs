@@ -28,4 +28,12 @@ public interface IXenithiumLiveTickCache
     /// been one or the last one is older than the grace window -- same hold-briefly rule as
     /// <see cref="TryGet"/>.</summary>
     (double P50Ms, double P95Ms, double FloorMs)? TryGetDecodeStep(string sourceId, DateTime nowUtc);
+
+    /// <summary>Records the latest <c>tokens_per_step</c> reading for this source id.</summary>
+    void SetTokensPerStep(string sourceId, double tokensPerStep, DateTime atUtc);
+
+    /// <summary>The latest <c>tokens_per_step</c> reading for this source id, or null if there
+    /// has never been one or the last one is older than the grace window -- same hold-briefly
+    /// rule as <see cref="TryGet"/>.</summary>
+    double? TryGetTokensPerStep(string sourceId, DateTime nowUtc);
 }

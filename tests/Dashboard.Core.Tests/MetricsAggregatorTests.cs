@@ -54,11 +54,32 @@ public class MetricsAggregatorTests
         {
             Ts = T1, Up = true, ModelName = "m",
             DecodeStepP50Ms = 11.375, DecodeStepP95Ms = 11.9375, DecodeFloorMs = 4.77,
+            TokensPerStep = 2.2439,
         };
         var sample = new MetricsAggregator().Aggregate(null, raw, T1);
         Assert.Equal(11.375, sample.DecodeStepP50Ms!.Value, 1e-6);
         Assert.Equal(11.9375, sample.DecodeStepP95Ms!.Value, 1e-6);
         Assert.Equal(4.77, sample.DecodeFloorMs!.Value, 1e-6);
+        Assert.Equal(2.2439, sample.TokensPerStep!.Value, 1e-6);
+    }
+
+    [Fact]
+    public void DraftAcceptanceRatio_IsComputedFromCounterDeltas_LikePrefixHitRatio()
+    {
+        var prev = new MetricsSnapshot { Ts = T0, Up = true, ModelName = "m", SpecDraftTokensTotal = 1000, SpecAcceptedTokensTotal = 700 };
+        var cur = new MetricsSnapshot { Ts = T1, Up = true, ModelName = "m", SpecDraftTokensTotal = 1100, SpecAcceptedTokensTotal = 780 };
+        var sample = new MetricsAggregator().Aggregate(prev, cur, T1);
+        // (780-700) accepted / (1100-1000) drafted this interval = 0.8
+        Assert.NotNull(sample.DraftAcceptanceRatio);
+        Assert.Equal(0.8, sample.DraftAcceptanceRatio!.Value, 1e-6);
+    }
+
+    [Fact]
+    public void DraftAcceptanceRatio_IsNull_WhenTheEngineDoesntReportSpecDecodeCounters()
+    {
+        var raw = new MetricsSnapshot { Ts = T1, Up = true, ModelName = "m" };
+        var sample = new MetricsAggregator().Aggregate(null, raw, T1);
+        Assert.Null(sample.DraftAcceptanceRatio);
     }
 
     [Fact]

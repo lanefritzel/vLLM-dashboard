@@ -17,6 +17,8 @@ public sealed class ParsedModelMetrics
     public double? PreemptionsTotal { get; set; }
     public double? PrefixHitsTotal { get; set; }
     public double? PrefixQueriesTotal { get; set; }
+    public double? SpecDraftTokensTotal { get; set; }
+    public double? SpecAcceptedTokensTotal { get; set; }
 
     public double? TtftSum { get; set; }
     public double? TtftCount { get; set; }
@@ -312,6 +314,16 @@ public static class PrometheusParser
             case "vllm:prefix_cache_hits_total": m.PrefixHitsTotal = value; return true;
             case "vllm:prefix_cache_queries_total": m.PrefixQueriesTotal = value; return true;
             case "vllm:num_preemptions_total": m.PreemptionsTotal = value; return true;
+
+            // Speculative-decoding counters (Xenithium Integration doc, section 4.2's endpoint
+            // table: present on /metrics, "no (present, unmapped)" until now). Only the two
+            // totals needed for a draft-acceptance ratio are read here -- num_drafts_total and
+            // the per-draft-position breakdown (_per_pos_total) are real counters too, but
+            // nothing in this codebase consumes them yet, so they stay unmapped like every
+            // other unused metric (same "don't thread it through a parser nothing reads"
+            // principle as XenithiumLiveTick's doc comment).
+            case "vllm:spec_decode_num_draft_tokens_total": m.SpecDraftTokensTotal = value; return true;
+            case "vllm:spec_decode_num_accepted_tokens_total": m.SpecAcceptedTokensTotal = value; return true;
         }
         return false;
     }

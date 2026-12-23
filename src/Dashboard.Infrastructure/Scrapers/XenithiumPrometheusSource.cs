@@ -5,10 +5,10 @@ namespace Dashboard.Infrastructure.Scrapers;
 
 /// <summary>Scrapes Xenithium's <c>/metrics</c> exactly like <see cref="VllmPrometheusSource"/>
 /// (same vllm:-prefixed names, Xenithium Integration doc section 4.2/12.4), then merges in the
-/// values <c>/metrics</c> doesn't carry: live tok/s and decode-step timing, both read off
-/// <see cref="IXenithiumLiveTickCache"/> (fed by a separate, long-lived SSE reader -- section 4.6).
-/// Same "merge a separately-fetched value onto an otherwise-normal snapshot" shape as
-/// <see cref="StrataPrometheusSource"/>'s own status/VRAM merge.</summary>
+/// values <c>/metrics</c> doesn't carry: live tok/s, decode-step timing and tokens_per_step, all
+/// read off <see cref="IXenithiumLiveTickCache"/> (fed by a separate, long-lived SSE reader --
+/// section 4.6). Same "merge a separately-fetched value onto an otherwise-normal snapshot" shape
+/// as <see cref="StrataPrometheusSource"/>'s own status/VRAM merge.</summary>
 public sealed class XenithiumPrometheusSource : IMetricsSource
 {
     private readonly VllmPrometheusSource _inner;
@@ -43,6 +43,10 @@ public sealed class XenithiumPrometheusSource : IMetricsSource
                 DecodeStepP95Ms = decodeStep.Value.P95Ms,
                 DecodeFloorMs = decodeStep.Value.FloorMs,
             };
+
+        var tokensPerStep = _liveTicks.TryGetTokensPerStep(_sourceId, now);
+        if (tokensPerStep is not null)
+            snapshot = snapshot with { TokensPerStep = tokensPerStep };
 
         return snapshot;
     }

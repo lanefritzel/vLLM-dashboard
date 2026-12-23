@@ -22,6 +22,8 @@ public sealed record MetricsSnapshot
     public double? PreemptionsTotal { get; init; }
     public double? PrefixHitsTotal { get; init; }
     public double? PrefixQueriesTotal { get; init; }
+    public double? SpecDraftTokensTotal { get; init; }
+    public double? SpecAcceptedTokensTotal { get; init; }
 
     // Histogram _sum / _count (raw cumulative).
     public double? TtftSum { get; init; }
@@ -52,4 +54,5 @@ public sealed record MetricsSnapshot
     public double? DecodeStepP50Ms { get; init; }
     public double? DecodeStepP95Ms { get; init; }
     public double? DecodeFloorMs { get; init; }
+    public double? TokensPerStep { get; init; }
 }
