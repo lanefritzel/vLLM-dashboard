@@ -84,8 +84,9 @@ public sealed class XenithiumLiveTickHostedService : IHostedService, IDisposable
         {
             using var scope = _scopeFactory.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var xenithiumStorageValue = SourceType.Xenithium.ToStorage();
             instances = await db.InstancesV2
-                .Where(i => i.IsActive && i.EngineType == SourceType.Xenithium)
+                .Where(i => i.IsActive && i.Engine == xenithiumStorageValue)
                 .ToListAsync(token);
         }
         catch (Exception ex)
