@@ -20,6 +20,7 @@ public sealed class ParsedModelMetrics
 
     public double? TtftSum { get; set; }
     public double? TtftCount { get; set; }
+    public double? TtftP95 { get; set; }
     public double? ItlSum { get; set; }
     public double? ItlCount { get; set; }
     public double? E2eSum { get; set; }
@@ -71,6 +72,13 @@ public static class PrometheusParser
         // Accumulator: (model, metricKey) -> summed value (sums across label dims).
         var accum = new Dictionary<(string Model, string Key), double>();
 
+        // Bucket accumulator for the one histogram this parser estimates a percentile from
+        // (TtftBucketBase, below): (model, le) -> cumulative count, summed across label dims
+        // other than le the same way accum sums across e.g. engine. Every other histogram's
+        // _bucket lines are still skipped entirely, same as before (buckets not used at MVP
+        // for anything but this one percentile).
+        var ttftBuckets = new Dictionary<(string Model, double Le), double>();
+
         foreach (var rawLine in text.Split('\n'))
         {
             var line = rawLine.TrimEnd('\r');
@@ -81,11 +89,25 @@ public static class PrometheusParser
             if (parsed is null)
                 continue;
 
-            var (name, value, modelName) = parsed.Value;
-            if (name.EndsWith("_bucket", StringComparison.Ordinal))
-                continue; // buckets not used at MVP
-
+            var (name, value, modelName, labelsBlock) = parsed.Value;
             var model = string.IsNullOrEmpty(modelName) ? "_none" : modelName;
+
+            if (name.EndsWith("_bucket", StringComparison.Ordinal))
+            {
+                if (name == TtftBucketMetric)
+                {
+                    var leText = ExtractLabel(labelsBlock, "le");
+                    if (TryParseLe(leText, out var le))
+                    {
+                        var bucketKey = (model, le);
+                        ttftBuckets[bucketKey] = ttftBuckets.TryGetValue(bucketKey, out var existingBucket)
+                            ? existingBucket + value
+                            : value;
+                    }
+                }
+                continue; // every other histogram's buckets: not used at MVP
+            }
+
             var dictKey = (model, name);
             if (accum.TryGetValue(dictKey, out var existing))
                 accum[dictKey] = existing + value;
@@ -101,6 +123,17 @@ public static class PrometheusParser
 
             if (TryApply(key, m, value))
                 m.PopulatedCount++;
+        }
+
+        // p95 needs every bucket's final cumulative count and the model's total count (from
+        // the TTFT _count line, already accumulated above), so this runs as its own pass once
+        // both are complete rather than inline in the line loop.
+        foreach (var modelGroup in ttftBuckets.GroupBy(kv => kv.Key.Model))
+        {
+            if (!result.Models.TryGetValue(modelGroup.Key, out var m) || m.TtftCount is not { } total || total <= 0)
+                continue;
+            var buckets = modelGroup.Select(kv => (Le: kv.Key.Le, CumulativeCount: kv.Value)).ToList();
+            m.TtftP95 = EstimateHistogramQuantile(buckets, total, 0.95);
         }
 
         // strata:live_state is categorical (one line per possible state, exactly one
@@ -119,7 +152,14 @@ public static class PrometheusParser
         return result;
     }
 
-    private static (string Name, double Value, string ModelName)? TryParseDataLine(string line)
+    /// <summary>The only histogram this parser estimates a percentile from today (TTFT p95,
+    /// Xenithium Integration doc section 6.3/13.3) -- vLLM, Strata and Xenithium all emit this
+    /// exact name since they all speak the same vllm:-prefixed dialect (doc section 4.2).
+    /// llama.cpp never reaches this parser (it has its own chunk-timings-based source), so no
+    /// gating is needed here beyond the metric simply being present or absent.</summary>
+    private const string TtftBucketMetric = "vllm:time_to_first_token_seconds_bucket";
+
+    private static (string Name, double Value, string ModelName, string LabelsBlock)? TryParseDataLine(string line)
     {
         int labelStart = line.IndexOf('{');
         string head;
@@ -154,7 +194,7 @@ public static class PrometheusParser
             return null; // NaN/+Inf/empty -> skip
 
         string modelName = ExtractLabel(labelsBlock, "model_name");
-        return (name, value, modelName);
+        return (name, value, modelName, labelsBlock);
     }
 
     private static string ExtractLabel(string labelsBlock, string labelName)
@@ -170,6 +210,52 @@ public static class PrometheusParser
         if (end < 0)
             return "";
         return labelsBlock.Substring(start, end - start);
+    }
+
+    private static bool TryParseLe(string leText, out double le)
+    {
+        if (leText == "+Inf")
+        {
+            le = double.PositiveInfinity;
+            return true;
+        }
+        return double.TryParse(leText, NumberStyles.Float, CultureInfo.InvariantCulture, out le);
+    }
+
+    /// <summary>Estimates a quantile from a Prometheus classic histogram's cumulative bucket
+    /// counts via the same linear-interpolation-within-the-matching-bucket method
+    /// <c>histogram_quantile</c> itself uses: find the first bucket whose cumulative count
+    /// reaches the target rank, then interpolate between that bucket's lower and upper bounds
+    /// assuming observations are spread evenly within it. Buckets below the lowest boundary are
+    /// treated as starting at 0 (Prometheus histograms bucket non-negative observations). A rank
+    /// that only the +Inf bucket reaches can't be interpolated past the last finite boundary, so
+    /// that boundary is returned as the closest estimate.</summary>
+    private static double? EstimateHistogramQuantile(IReadOnlyList<(double Le, double CumulativeCount)> buckets, double totalCount, double quantile)
+    {
+        if (totalCount <= 0 || buckets.Count == 0)
+            return null;
+
+        var sorted = buckets.OrderBy(b => b.Le).ToList();
+        double rank = quantile * totalCount;
+        double prevLe = 0;
+        double prevCount = 0;
+
+        foreach (var (le, cumulativeCount) in sorted)
+        {
+            if (cumulativeCount >= rank)
+            {
+                if (double.IsPositiveInfinity(le))
+                    return prevLe;
+                double bucketCount = cumulativeCount - prevCount;
+                if (bucketCount <= 0)
+                    return le;
+                double frac = (rank - prevCount) / bucketCount;
+                return prevLe + frac * (le - prevLe);
+            }
+            prevLe = le;
+            prevCount = cumulativeCount;
+        }
+        return prevLe; // rank exceeds every bucket's count -- a mismatch with the _count line
     }
 
     /// <summary>S2.7 originally refused any <c>strata:*</c> case here, keeping MetricsSnapshot

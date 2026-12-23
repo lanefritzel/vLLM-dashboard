@@ -21,6 +21,12 @@ public sealed record MetricsSample
     public double? ReqTps { get; init; }
 
     public double? TtftAvgSec { get; init; }
+    // Estimated straight from the engine's own cumulative histogram buckets (linear
+    // interpolation within the matching bucket), not rate-derived like TtftAvgSec above --
+    // it's already a distribution estimate over the whole run, so the aggregator just passes
+    // it through. Null for an engine whose /metrics has no time_to_first_token_seconds_bucket
+    // series (llama.cpp never reaches this parser at all; see PrometheusParser.TtftBucketMetric).
+    public double? TtftP95Sec { get; init; }
     public double? ItlAvgSec { get; init; }
     public double? E2eAvgSec { get; init; }
     public double? QueueAvgSec { get; init; }

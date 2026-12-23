@@ -91,6 +91,7 @@ internal sealed class PrometheusTextSource
             PrefixQueriesTotal = model.PrefixQueriesTotal,
             TtftSum = model.TtftSum,
             TtftCount = model.TtftCount,
+            TtftP95Sec = model.TtftP95,
             ItlSum = model.ItlSum,
             ItlCount = model.ItlCount,
             E2eSum = model.E2eSum,

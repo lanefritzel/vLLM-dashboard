@@ -22,18 +22,21 @@ public static class EngineCapabilities
             EngineCapability.ActivationMap,
             EngineCapability.WarmupPhase,
             EngineCapability.TuningDials,
+            EngineCapability.TtftPercentile,
         },
         [SourceType.LlamaCpp] = new() { EngineCapability.KvCacheUsage },
         // S1.8's written TuningDials answer: empty, not a missing entry. The dials Strata has
         // today (S1.4) are runtime config keys, not the sizing-and-memory fields this flag
         // gates -- true would mean "render the vLLM sizing block," which would be wrong for
         // Strata until a dedicated dial editor exists.
-        [SourceType.Strata] = new() { EngineCapability.StrataRequestContextUsage },
+        [SourceType.Strata] = new() { EngineCapability.StrataRequestContextUsage, EngineCapability.TtftPercentile },
         // Xenithium Integration doc, section 12.2: KvCacheUsage true (honest shared-pool gauge,
         // vllm:kv_cache_usage_perc on /metrics means the same thing here as for vLLM/llama.cpp);
         // WarmupPhase true (the console's own log/plan has one -- section 4.10/Appendix B).
         // TuningDials/ActivationMap false: no vLLM-style sizing block or activation-map plugin.
-        [SourceType.Xenithium] = new() { EngineCapability.KvCacheUsage, EngineCapability.WarmupPhase },
+        // TtftPercentile true: /metrics emits the same time_to_first_token_seconds_bucket
+        // series as vLLM (section 4.2), which PrometheusParser already estimates p95 from.
+        [SourceType.Xenithium] = new() { EngineCapability.KvCacheUsage, EngineCapability.WarmupPhase, EngineCapability.TtftPercentile },
     };
 
     public static bool Has(SourceType engine, EngineCapability capability) =>
@@ -143,4 +146,10 @@ public enum EngineCapability
     /// but under a label that says what it actually is -- the running request's own share of
     /// its context, never a shared-pool fullness figure vLLM/llama.cpp's label would imply.</summary>
     StrataRequestContextUsage,
+    /// <summary>Whether this engine's /metrics carries a time_to_first_token_seconds histogram
+    /// with _bucket lines -- PrometheusParser estimates a p95 from those buckets only for
+    /// engines that emit them (vLLM, Strata, Xenithium all share the same vllm:-prefixed
+    /// dialect). llama.cpp never reaches that parser at all (its own chunk-timings-based
+    /// source), so it stays false here rather than reporting a percentile it can't produce.</summary>
+    TtftPercentile,
 }

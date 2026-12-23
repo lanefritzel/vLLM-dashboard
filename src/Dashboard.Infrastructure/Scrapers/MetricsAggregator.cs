@@ -43,6 +43,7 @@ public sealed class MetricsAggregator : IMetricsAggregator
             PromptTps = Rate(prevRaw?.PromptTokensTotal, raw.PromptTokensTotal, Dt, validDt),
             ReqTps = Rate(prevRaw?.ReqCountTotal, raw.ReqCountTotal, Dt, validDt),
             TtftAvgSec = HistAvg(prevRaw?.TtftSum, prevRaw?.TtftCount, raw.TtftSum, raw.TtftCount, Dt, validDt),
+            TtftP95Sec = raw.TtftP95Sec,
             ItlAvgSec = HistAvg(prevRaw?.ItlSum, prevRaw?.ItlCount, raw.ItlSum, raw.ItlCount, Dt, validDt),
             E2eAvgSec = HistAvg(prevRaw?.E2eSum, prevRaw?.E2eCount, raw.E2eSum, raw.E2eCount, Dt, validDt),
             QueueAvgSec = HistAvg(prevRaw?.QueueSum, prevRaw?.QueueCount, raw.QueueSum, raw.QueueCount, Dt, validDt),

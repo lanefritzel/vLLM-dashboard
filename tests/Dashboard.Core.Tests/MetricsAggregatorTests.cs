@@ -36,6 +36,16 @@ public class MetricsAggregatorTests
     }
 
     [Fact]
+    public void TtftP95Sec_PassesThroughUnchanged_NotRateComputed()
+    {
+        // Already a distribution estimate over the whole run (PrometheusParser), not a
+        // counter -- the aggregator must not try to rate/delta it like TtftAvgSec.
+        var raw = new MetricsSnapshot { Ts = T1, Up = true, ModelName = "m", TtftP95Sec = 0.75 };
+        var sample = new MetricsAggregator().Aggregate(null, raw, T1);
+        Assert.Equal(0.75, sample.TtftP95Sec!.Value, 1e-6);
+    }
+
+    [Fact]
     public void Rate_CountersComputePerSecond()
     {
         var prev = new MetricsSnapshot { Ts = T0, Up = true, ModelName = "m", GenTokensTotal = 100, PromptTokensTotal = 50 };

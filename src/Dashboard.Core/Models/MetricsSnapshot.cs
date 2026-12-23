@@ -26,6 +26,7 @@ public sealed record MetricsSnapshot
     // Histogram _sum / _count (raw cumulative).
     public double? TtftSum { get; init; }
     public double? TtftCount { get; init; }
+    public double? TtftP95Sec { get; init; }
     public double? ItlSum { get; init; }
     public double? ItlCount { get; init; }
     public double? E2eSum { get; init; }
