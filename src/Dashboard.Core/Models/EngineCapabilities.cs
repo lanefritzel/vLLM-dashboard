@@ -29,6 +29,11 @@ public static class EngineCapabilities
         // gates -- true would mean "render the vLLM sizing block," which would be wrong for
         // Strata until a dedicated dial editor exists.
         [SourceType.Strata] = new() { EngineCapability.StrataRequestContextUsage },
+        // Xenithium Integration doc, section 12.2: KvCacheUsage true (honest shared-pool gauge,
+        // vllm:kv_cache_usage_perc on /metrics means the same thing here as for vLLM/llama.cpp);
+        // WarmupPhase true (the console's own log/plan has one -- section 4.10/Appendix B).
+        // TuningDials/ActivationMap false: no vLLM-style sizing block or activation-map plugin.
+        [SourceType.Xenithium] = new() { EngineCapability.KvCacheUsage, EngineCapability.WarmupPhase },
     };
 
     public static bool Has(SourceType engine, EngineCapability capability) =>
@@ -43,8 +48,11 @@ public static class EngineCapabilities
 
     /// <summary>Whether this engine takes the served name and the context length as argv
     /// tokens. Strata takes neither: its name is a config alias and its context length is a
-    /// property of the pack, so the recipe editor shows its own dials instead.</summary>
-    public static bool SetsNameAndContextViaArgv(SourceType engine) => engine != SourceType.Strata;
+    /// property of the pack, so the recipe editor shows its own dials instead. Xenithium takes
+    /// neither either: both are XEN_* config keys (section 9 of the Xenithium Integration doc),
+    /// pushed via PUT /api/settings, not argv.</summary>
+    public static bool SetsNameAndContextViaArgv(SourceType engine) =>
+        engine != SourceType.Strata && engine != SourceType.Xenithium;
 
     /// <summary>S3.2: whether this engine's instance always points at a process the
     /// dashboard neither started nor controls -- so there is nothing for deploy, stop,
@@ -61,6 +69,8 @@ public static class EngineCapabilities
         SourceType.LlamaCpp => EngineFlags.LlamaCppAlias,
         SourceType.Strata => throw new NotSupportedException(
             "Strata's served name is a config alias, not an argv flag."),
+        SourceType.Xenithium => throw new NotSupportedException(
+            "Xenithium's served name is the XEN_SERVED_NAME config key, not an argv flag."),
         _ => EngineFlags.VllmServedModelName,
     };
 
@@ -71,6 +81,8 @@ public static class EngineCapabilities
         SourceType.LlamaCpp => EngineFlags.LlamaCppCtxSize,
         SourceType.Strata => throw new NotSupportedException(
             "Strata's context length is a property of the pack, not an argv flag."),
+        SourceType.Xenithium => throw new NotSupportedException(
+            "Xenithium's context length is the XEN_CONTEXT config key, not an argv flag."),
         _ => EngineFlags.VllmMaxModelLen,
     };
 
@@ -83,6 +95,7 @@ public static class EngineCapabilities
         new(SourceType.Vllm, SourceType.Vllm.ToStorage(), "vLLM"),
         new(SourceType.LlamaCpp, SourceType.LlamaCpp.ToStorage(), "llama.cpp"),
         new(SourceType.Strata, SourceType.Strata.ToStorage(), "Strata"),
+        new(SourceType.Xenithium, SourceType.Xenithium.ToStorage(), "Xenithium"),
     ];
 
     /// <summary>What a new instance starts as.</summary>

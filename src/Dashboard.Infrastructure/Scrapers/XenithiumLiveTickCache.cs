@@ -1,0 +1,28 @@
+using System.Collections.Concurrent;
+using Dashboard.Core.Abstractions;
+
+namespace Dashboard.Infrastructure.Scrapers;
+
+/// <summary>In-process store of the latest tok/s tick per Xenithium instance (see
+/// <see cref="IXenithiumLiveTickCache"/>). Registered as a singleton: written by
+/// <see cref="XenithiumLiveTickReader"/>'s long-lived SSE loop (one per instance, run by
+/// Dashboard.Web's own hosted service), read by <see cref="XenithiumPrometheusSource"/> on
+/// every ordinary scrape.</summary>
+public sealed class XenithiumLiveTickCache : IXenithiumLiveTickCache
+{
+    /// <summary>Same grace window as Dashboard.Web.Metrics.StrataLiveStateDisplay: a tick stream
+    /// pauses between 500ms ticks (the interval_ms the reader requests), so 5s comfortably
+    /// survives a couple of missed ticks or a brief reconnect without ever looking "live" when
+    /// the stream has actually been down for a while.</summary>
+    public static readonly TimeSpan GraceWindow = TimeSpan.FromSeconds(5);
+
+    private readonly ConcurrentDictionary<string, (double TokS, DateTime AtUtc)> _latest = new();
+
+    public void Set(string sourceId, double genTokensPerSecond, DateTime atUtc) =>
+        _latest[sourceId] = (genTokensPerSecond, atUtc);
+
+    public double? TryGet(string sourceId, DateTime nowUtc) =>
+        _latest.TryGetValue(sourceId, out var entry) && nowUtc - entry.AtUtc < GraceWindow
+            ? entry.TokS
+            : null;
+}

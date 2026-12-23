@@ -18,12 +18,21 @@ from .startup_phases_strata import StrataStartupTracker
 VLLM = "vllm"
 LLAMACPP = "llamacpp"
 STRATA = "strata"
-ENGINES = (VLLM, LLAMACPP, STRATA)
+# No row below in _TRACKERS/_SERVED_NAME_FLAG/_BUILD_INFO_ENGINES, same as Strata's own "on
+# purpose" gaps (S4.3): Xenithium never reaches any of that code at all -- DeployRunner routes
+# it to a wholly separate console-API-client path (_run_xenithium_deploy, XenithiumSession),
+# which never spawns a process or watches its stdout for a startup tracker to read (Xenithium
+# Supervisor Integration -- Scoping doc, decision A). Only here so engine_from_env() accepts
+# ENGINE=xenithium at all.
+XENITHIUM = "xenithium"
+ENGINES = (VLLM, LLAMACPP, STRATA, XENITHIUM)
 
 _TRACKERS = {VLLM: StartupTracker, LLAMACPP: LlamaCppStartupTracker, STRATA: StrataStartupTracker}
 # Strata has no row here on purpose (S4.3): it has no argv flag for its served name at all --
 # the engine reports it, so served_model_name() below returns None for it instead of KeyError,
-# and resolve_served_model_name() is how a caller actually gets Strata's name.
+# and resolve_served_model_name() is how a caller actually gets Strata's name. Xenithium is the
+# same story for a different reason: its served name is a XEN_SERVED_NAME setting pushed via
+# the console API, never an argv flag (see xenithium_session.py).
 _SERVED_NAME_FLAG = {VLLM: "--served-model-name", LLAMACPP: "--alias"}
 # Engines whose /props reports a build string the same way llama.cpp's does (confirmed live
 # for Strata 2026-12-02: GET /props on a real tes.home instance returned

@@ -74,6 +74,17 @@ public class Recipe
     /// from the captured /config body, so also a plain argv flag. Null omits --drafting.</summary>
     public string? Drafting { get; set; }
 
+    // Xenithium-only (Xenithium Integration doc, section 9/12.3): XEN_* config keys pushed via
+    // PUT /api/settings, never argv -- unread for every other engine, same spirit as the Strata
+    // columns above. Null means "omit this key", not "use zero/false".
+    public string? XenithiumServedName { get; set; }
+    public int? XenithiumContext { get; set; }
+    public int? XenithiumSlots { get; set; }
+    public string? XenithiumKvPoolTokens { get; set; }
+    public string? XenithiumKvDtype { get; set; }
+    public int? XenithiumTp { get; set; }
+    public bool? XenithiumVision { get; set; }
+
     // 5 - Advanced (escape hatches) -- key/value rows as jsonb; blank value = boolean flag.
     public string ExtraArgs { get; set; } = "[]";
     public string ExtraEnv { get; set; } = "[]";

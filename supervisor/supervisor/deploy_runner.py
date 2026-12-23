@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import json
+import queue
 import subprocess
 import threading
 import time
@@ -43,6 +44,7 @@ from .strata_prep import (
 from .engines import (
     STRATA,
     VLLM,
+    XENITHIUM,
     engine_info,
     extract_value,
     fetch_version,
@@ -52,6 +54,7 @@ from .engines import (
     tracker_for,
 )
 from .state import StateStore, SupervisorState
+from .xenithium_session import XenithiumSession
 
 RELEASING_GPU_INITIAL_WAIT_SECONDS = 2.0
 RELEASING_GPU_MAX_WAIT_SECONDS = 10.0
@@ -127,8 +130,23 @@ class DeployRunner:
         gpu_backend: Optional[GpuBackend] = None,
         archive: Optional[DeploymentArchive] = None,
         engine: str = VLLM,
+        xenithium_console_url: str = "http://127.0.0.1:8800",
+        xenithium_console_token: str = "",
     ) -> None:
         self._engine = engine
+        # Xenithium only (Xenithium Supervisor Integration -- Scoping doc, decision A): a
+        # console-API-client session that stands in for ProcessManager everywhere below --
+        # None for every other engine, which never reads it.
+        self._xenithium: Optional[XenithiumSession] = (
+            XenithiumSession(xenithium_console_url, xenithium_console_token) if engine == XENITHIUM else None
+        )
+        # Set only while an /api/events subscription (deploy progress or post-ready crash
+        # watch) is actually open -- Stop/Cancel/a new deploy starting all need to be able to
+        # tear down whichever one is running without caring which phase it's in.
+        self._xenithium_watch_stop: Optional[threading.Event] = None
+        # The argv last successfully launched (decision A's "same public surface" -- restart()
+        # needs something to relaunch, since there is no ProcessManager.info.argv here).
+        self._xenithium_last_argv: Optional[list[str]] = None
         self._version_pid: Optional[int] = None
         self._version: Optional[str] = None
         self._version_next_try = 0.0
@@ -553,6 +571,8 @@ class DeployRunner:
         never pays for an extra subprocess call."""
         if self._process_manager.is_group_alive():
             return True
+        if self._engine == XENITHIUM:
+            return self._xenithium is not None and self._xenithium.is_serving()
         return self._engine == STRATA and self._strata_is_serving()
 
     def _stop_strata_daemon(self) -> None:
@@ -579,6 +599,167 @@ class DeployRunner:
         except (OSError, subprocess.SubprocessError):
             pass
 
+    async def _run_xenithium_deploy(
+        self,
+        argv: list[str],
+        env: Optional[dict[str, str]],
+        deployment_id: str,
+        health_timeout: float,
+    ) -> bool:
+        """Xenithium's whole deploy, over the console API, start to ready -- no process for
+        this supervisor to spawn (Xenithium Supervisor Integration -- Scoping doc). There is no
+        real command line here, so `argv`/`env` carry the same two pieces of information a
+        normal engine's would, just encoded differently: `--model-id <id>` in argv (read with
+        the same extract_value() helper every other engine's argv already goes through) names
+        which of the console's known models to launch, and `env` is pushed verbatim as that
+        model's XEN_* settings (decision C: every deploy, unconditionally) before launch -- the
+        dashboard builds these from XenithiumRecipe's own fields, already named to match the
+        XEN_* keys the console's /api/settings response uses.
+
+        Smoke testing isn't wired for Xenithium yet (a separate checklist item) -- `smoke` is
+        deliberately not a parameter here; run_smoke_test_now's own `info is None` check already
+        reports it as not-serving rather than crash on a ProcessManager that was never spawned.
+        """
+        session = self._xenithium
+        assert session is not None
+        model_id = extract_value(argv, "--model-id")
+        if not model_id:
+            report = FailureReport(reason="no_model_id", exit_code=None, log_tail="argv had no --model-id for Xenithium")
+            self._last_failure_report = report
+            self._record(deployment_id, "failed", report.to_dict())
+            self._push_report(deployment_id, report)
+            return False
+        settings = dict(env or {})
+
+        events: "queue.Queue[dict]" = queue.Queue()
+        stop_watch = threading.Event()
+        self._xenithium_watch_stop = stop_watch
+        watch_thread = threading.Thread(target=session.watch_events, args=(events.put, stop_watch), daemon=True)
+
+        if await asyncio.to_thread(session.is_serving):
+            self._record(deployment_id, "stopping")
+            await asyncio.to_thread(session.stop)
+            # Decision D: no "releasing_gpu" step here -- confirmed live (2026-12-22, a real
+            # stop/relaunch cycle against tes.home) that the console's state=stopped and the
+            # engine process actually exiting happen in the same instant, so there is no
+            # separate VRAM-drain window to wait out the way every other engine's GPU backend
+            # query does.
+
+        if settings:
+            await asyncio.to_thread(session.push_settings, model_id, settings)
+
+        watch_thread.start()
+        self._record(deployment_id, "starting")
+        await asyncio.to_thread(session.launch, model_id)
+
+        # Decision B: the deploy's own progress comes from the same /api/events subscription
+        # decision E later hands off to crash-watch -- never a poll of GET /api/server.
+        deadline = time.monotonic() + health_timeout
+        last_stage: Optional[str] = None
+        last_server_url: Optional[str] = None
+        healthy = False
+        failed_detail: Optional[str] = None
+        while time.monotonic() < deadline:
+            try:
+                payload = await asyncio.to_thread(events.get, True, STARTUP_WATCH_INTERVAL_SECONDS)
+            except queue.Empty:
+                continue
+            stage = payload.get("state")
+            if payload.get("url"):
+                last_server_url = payload["url"]
+            if stage and stage != last_stage and stage != "stopped":
+                last_stage = stage
+                if stage == "failed":
+                    failed_detail = payload.get("error") or "Xenithium console reported state=failed"
+                    break
+                self._record(deployment_id, stage)
+            if stage == "serving":
+                url = last_server_url or (await asyncio.to_thread(session.status)).url
+                if url and await asyncio.to_thread(session.engine_health, url):
+                    healthy = True
+                    break
+
+        if not healthy:
+            stop_watch.set()
+            self._xenithium_watch_stop = None
+            report = FailureReport(
+                reason="xenithium_failed" if failed_detail else "health_timeout",
+                exit_code=None,
+                log_tail=failed_detail or "timed out waiting for Xenithium to report serving",
+            )
+            self._last_failure_report = report
+            self._record(deployment_id, "failed", report.to_dict())
+            self._push_report(deployment_id, report)
+            state = self._state_store.load() or SupervisorState()
+            state.last_argv = argv
+            state.last_run_outcome = "failed"
+            state.last_failure_report = report.to_dict()
+            self._state_store.save(state)
+            return False
+
+        self._record(deployment_id, "ready")
+        self._last_failure_report = None
+        self._xenithium_last_argv = argv
+        state = self._state_store.load() or SupervisorState()
+        state.last_argv = argv
+        state.last_good_argv = argv
+        state.last_run_outcome = "healthy"
+        state.consecutive_failed_replays = 0
+        state.last_failure_report = None
+        self._state_store.save(state)
+        self._last_smoke_ok = None  # not wired for Xenithium yet -- see this method's own docstring
+
+        self._post_ready_watcher = asyncio.create_task(self._watch_xenithium_crash(deployment_id, events, stop_watch))
+        return True
+
+    async def _watch_xenithium_crash(
+        self, deployment_id: str, events: "queue.Queue[dict]", stop_watch: threading.Event,
+    ) -> None:
+        """Decision E: no separate poll loop -- reuses the exact /api/events subscription the
+        deploy itself opened. One-shot, same contract as _watch_for_crash: any state the stream
+        reports other than "serving" is a crash, recorded once, and this returns."""
+        try:
+            while True:
+                try:
+                    payload = await asyncio.to_thread(events.get, True, CRASH_WATCH_POLL_INTERVAL_SECONDS)
+                except queue.Empty:
+                    continue
+                state = payload.get("state")
+                if state in (None, "serving"):
+                    continue
+                report = FailureReport(
+                    reason="xenithium_crashed", exit_code=None,
+                    log_tail=payload.get("error") or f"console reported state={state!r}",
+                )
+                self._last_failure_report = report
+                self._record(deployment_id, "crashed", report.to_dict())
+                self._push_report(deployment_id, report)
+                state_obj = self._state_store.load() or SupervisorState()
+                state_obj.last_run_outcome = "crashed"
+                state_obj.last_failure_report = report.to_dict()
+                self._state_store.save(state_obj)
+                return
+        except asyncio.CancelledError:
+            pass  # superseded by a new deploy/stop -- not actually a crash
+        finally:
+            stop_watch.set()
+            if self._xenithium_watch_stop is stop_watch:
+                self._xenithium_watch_stop = None
+
+    async def _handle_xenithium_cancel(self, deployment_id: str) -> None:
+        """Cancel (P07) for Xenithium: no "old model still serving vs. new one mid-launch"
+        phase distinction to make (unlike _handle_cancel below) -- POST /api/server/cancel is
+        the console's own in-place cancel verb (confirmed live alongside launch/stop/restart),
+        safe to call unconditionally even if nothing was actually in flight."""
+        session = self._xenithium
+        assert session is not None
+        if self._xenithium_watch_stop is not None:
+            self._xenithium_watch_stop.set()
+            self._xenithium_watch_stop = None
+        await asyncio.to_thread(session.cancel)
+        self._record(deployment_id, "cancelled", {"phase": "xenithium"})
+        self._state = "idle"
+
     async def _run_deploy(
         self,
         argv: list[str],
@@ -594,6 +775,9 @@ class DeployRunner:
         cancel_event = threading.Event()
         self._cancel_event = cancel_event
         try:
+            if self._engine == XENITHIUM:
+                return await self._run_xenithium_deploy(argv, env, deployment_id, health_timeout)
+
             # Strata's real engine can still be serving even once its launcher client has
             # exited on its own (see _stop_strata_daemon's own comment for why
             # ProcessManager.stop()'s os.killpg() can't reach it) -- _strata_is_serving() is the
@@ -814,6 +998,9 @@ class DeployRunner:
         there (if anything) and goes idle; no auto-restart, no
         auto-rollback (doc 5/7: fix the recipe and deploy is one model
         load, not two)."""
+        if self._engine == XENITHIUM:
+            await self._handle_xenithium_cancel(deployment_id)
+            return
         info = self._process_manager.info
         old_still_serving = await asyncio.to_thread(self._engine_is_alive) and (info is None or info.argv != argv)
         if old_still_serving:
@@ -875,6 +1062,9 @@ class DeployRunner:
             self._post_ready_watcher.cancel()
             self._post_ready_watcher = None
 
+        if self._engine == XENITHIUM:
+            return await self._stop_xenithium()
+
         before = await asyncio.to_thread(self._gpu_backend.query)
         was_running = await asyncio.to_thread(self._engine_is_alive)
         if was_running:
@@ -893,6 +1083,28 @@ class DeployRunner:
         self._state_store.save(state)
         return {"state": "idle", "vram": {"released": released, "used_mb": current.used_mb, "total_mb": current.total_mb}}
 
+    async def _stop_xenithium(self) -> dict:
+        """POST /admin/stop for Xenithium. Decision D: no VRAM-release wait to model here --
+        confirmed live that the console's own state=stopped and the engine process actually
+        exiting happen in the same instant, so there is nothing to poll afterward the way the
+        GPU-backend query above does for every other engine. Idempotent, same as stop() itself:
+        calling it with nothing serving is just success."""
+        session = self._xenithium
+        assert session is not None
+        if self._xenithium_watch_stop is not None:
+            self._xenithium_watch_stop.set()
+            self._xenithium_watch_stop = None
+        if await asyncio.to_thread(session.is_serving):
+            await asyncio.to_thread(session.stop)
+        self._state = "idle"
+        self._xenithium_last_argv = None
+        state = self._state_store.load() or SupervisorState()
+        state.last_run_outcome = "stopped"
+        self._state_store.save(state)
+        # No GPU backend reading for Xenithium (decision D) -- released=True, same "no usable
+        # baseline -> assume released" contract _vram_released's callers already use elsewhere.
+        return {"state": "idle", "vram": {"released": True, "used_mb": None, "total_mb": None}}
+
     def restart(self, deployment_id: Optional[str] = None) -> str:
         """POST /admin/restart (P07): stop + start the CURRENT argv, no
         config change -- goes through the normal deploy pipeline (same
@@ -902,7 +1114,17 @@ class DeployRunner:
         `deployment_id` (P10a) lets a caller correlate this restart with
         its own id (e.g. a dashboard's own deployments row), exactly like
         /admin/deploy's own optional id -- omitted, one is generated the
-        same way start_deploy always does."""
+        same way start_deploy always does.
+
+        Xenithium has no ProcessManager.info to read the current argv back from, so it keeps
+        its own _xenithium_last_argv instead (set once a deploy reaches ready). This still goes
+        through the full stop+relaunch pipeline above, not the console's lighter
+        POST /api/server/restart -- XenithiumSession.restart() exists for a future dedicated
+        fast-restart admin action, just not wired to this method yet."""
+        if self._engine == XENITHIUM:
+            if self._state != "ready" or self._xenithium_last_argv is None or not self._engine_is_alive():
+                raise NotServingError(self._state)
+            return self.start_deploy(list(self._xenithium_last_argv), env=self._current_env, deployment_id=deployment_id)
         info = self._process_manager.info
         if self._state != "ready" or info is None or not self._engine_is_alive():
             raise NotServingError(self._state)

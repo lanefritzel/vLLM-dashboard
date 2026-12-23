@@ -78,6 +78,9 @@ builder.Services.Configure<HubOptions>(o =>
 });
 
 builder.Services.AddHttpClient("metrics", c => c.Timeout = TimeSpan.FromSeconds(5));
+// Xenithium's own SSE tick stream (GET /xenithium/v1/events) is a long-lived streaming
+// connection, not a one-shot scrape -- same reasoning as "docker-logs" below.
+builder.Services.AddHttpClient("xenithium-stream", c => c.Timeout = Timeout.InfiniteTimeSpan);
 builder.Services.AddHttpClient("docker", c => c.Timeout = TimeSpan.FromSeconds(30));
 // Docker's log-follow endpoint is a long-lived streaming connection, not a normal
 // request/response call — needs the same infinite timeout as the "proxy" client.
@@ -190,6 +193,8 @@ builder.Services.AddSingleton<Dashboard.Core.Abstractions.IOnboardingService, Da
 // polling and rollup loops that depend on the schema.
 builder.Services.AddHostedService<Dashboard.Web.DbInitializerHostedService>();
 builder.Services.AddHostedService<Dashboard.Web.Metrics.InstanceMetricsPollingService>();
+builder.Services.AddSingleton<Dashboard.Core.Abstractions.IXenithiumLiveTickCache, Dashboard.Infrastructure.Scrapers.XenithiumLiveTickCache>();
+builder.Services.AddHostedService<Dashboard.Web.Metrics.XenithiumLiveTickHostedService>();
 builder.Services.AddHostedService<RollupService>();
 
 builder.Services.AddIdentityCore<ApplicationUser>(options =>

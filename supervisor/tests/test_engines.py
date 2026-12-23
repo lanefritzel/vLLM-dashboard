@@ -40,6 +40,16 @@ def test_unknown_engine_is_rejected_loudly():
         engine_from_env({"ENGINE": "ollama"})
 
 
+def test_engine_accepts_xenithium():
+    assert engine_from_env({"ENGINE": "Xenithium"}) == "xenithium"
+
+
+def test_served_model_name_is_none_for_xenithium_not_a_keyerror():
+    # Same "on purpose" gap as Strata (S4.3): Xenithium's served name is a XEN_SERVED_NAME
+    # setting pushed via the console API, never an argv flag.
+    assert served_model_name(["--model-id", "x"], "xenithium") is None
+
+
 def test_tracker_for_picks_the_engines_own_tracker():
     assert isinstance(tracker_for("vllm"), StartupTracker)
     assert isinstance(tracker_for("llamacpp"), LlamaCppStartupTracker)

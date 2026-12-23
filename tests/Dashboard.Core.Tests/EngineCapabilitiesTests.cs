@@ -73,7 +73,7 @@ public class EngineCapabilitiesTests
     [Fact]
     public void Options_AreTheUserSelectableEngines_VllmFirst()
     {
-        Assert.Equal(["vllm", "llamacpp", "strata"], EngineCapabilities.Options.Select(o => o.Storage));
+        Assert.Equal(["vllm", "llamacpp", "strata", "xenithium"], EngineCapabilities.Options.Select(o => o.Storage));
         Assert.Equal(SourceType.Vllm, EngineCapabilities.DefaultEngine.Type);
     }
 
@@ -104,13 +104,22 @@ public class EngineCapabilitiesTests
     }
 
     /// <summary>S4.1 gave Strata a real arg builder (StrataEngineBuilder), so every option in
-    /// the picker now has one -- there is no attach-only engine left to except.</summary>
+    /// the picker had one -- until Xenithium (Xenithium Integration doc, section 8's DECIDED
+    /// hybrid/console-API-client architecture): the dashboard never spawns xenithium-server
+    /// itself, so there is no argv for it to build, and ArgBuilderFactory.Create deliberately
+    /// throws NotSupportedException for it rather than fabricate one with nothing to run.</summary>
     [Fact]
     public void EveryOption_HasAnArgBuilder()
     {
-        foreach (var o in EngineCapabilities.Options)
+        foreach (var o in EngineCapabilities.Options.Where(o => o.Type != SourceType.Xenithium))
             Assert.Equal(o.Type, new ArgBuilderFactory().Create(o.Type).Engine);
     }
+
+    /// <summary>Xenithium's own mirror of the test above: no argv builder exists for it, by
+    /// design (see that test's doc comment).</summary>
+    [Fact]
+    public void Xenithium_HasNoArgBuilder_ByDesign() =>
+        Assert.Throws<NotSupportedException>(() => new ArgBuilderFactory().Create(SourceType.Xenithium));
 
     /// <summary>S3.2's flag (Overview reads it to disable deploy/stop/restart/swap for an
     /// attached instance) -- S4 flipped Strata to hosted, so no engine is attach-only today.</summary>
@@ -118,6 +127,7 @@ public class EngineCapabilitiesTests
     [InlineData(SourceType.Vllm)]
     [InlineData(SourceType.LlamaCpp)]
     [InlineData(SourceType.Strata)]
+    [InlineData(SourceType.Xenithium)]
     public void IsAttachOnly_IsFalseForEveryEngine(SourceType engine) =>
         Assert.False(EngineCapabilities.IsAttachOnly(engine));
 

@@ -7,6 +7,7 @@ public enum SourceType
     Mock,
     LlamaCpp,
     Strata,
+    Xenithium,
 }
 
 public static class SourceTypeExtensions
@@ -18,6 +19,7 @@ public static class SourceTypeExtensions
         SourceType.Mock => "mock",
         SourceType.LlamaCpp => "llamacpp",
         SourceType.Strata => "strata",
+        SourceType.Xenithium => "xenithium",
         _ => "vllm",
     };
 
@@ -30,6 +32,7 @@ public static class SourceTypeExtensions
             "mock" => SourceType.Mock,
             "llamacpp" => SourceType.LlamaCpp,
             "strata" => SourceType.Strata,
+            "xenithium" => SourceType.Xenithium,
             _ => SourceType.Vllm,
         };
     }

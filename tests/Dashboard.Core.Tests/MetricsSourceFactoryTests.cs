@@ -1,4 +1,5 @@
 using System.Net;
+using Dashboard.Core.Abstractions;
 using Dashboard.Core.Models;
 using Dashboard.Infrastructure.Scrapers;
 
@@ -25,10 +26,21 @@ public class MetricsSourceFactoryTests
         public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
     }
 
+    /// <summary>A cache that never has anything -- every test here cares about scrape
+    /// routing/headers, not the SSE-fed live-tick merge (see XenithiumPrometheusSourceTests).</summary>
+    private sealed class EmptyLiveTickCache : IXenithiumLiveTickCache
+    {
+        public void Set(string sourceId, double genTokensPerSecond, DateTime atUtc) { }
+        public double? TryGet(string sourceId, DateTime nowUtc) => null;
+    }
+
+    private static MetricsSourceFactory NewFactory(HttpMessageHandler handler) =>
+        new(new Factory(handler), new EmptyLiveTickCache());
+
     [Fact]
     public void LlamaCpp_ResolvesToTheLlamaCppSource()
     {
-        var source = new MetricsSourceFactory(new Factory(new RecordingHandler()))
+        var source = NewFactory(new RecordingHandler())
             .Create(new SourceInfo { Type = SourceType.LlamaCpp, InferenceUrl = "http://h:8080" });
         Assert.IsType<LlamaCppMetricsSource>(source);
         Assert.Equal(SourceType.LlamaCpp, source.Type);
@@ -38,7 +50,7 @@ public class MetricsSourceFactoryTests
     public async Task LlamaCpp_ScrapesInferenceUrl_NotMetricsUrl()
     {
         var handler = new RecordingHandler();
-        var source = new MetricsSourceFactory(new Factory(handler)).Create(new SourceInfo
+        var source = NewFactory(handler).Create(new SourceInfo
         {
             Type = SourceType.LlamaCpp, InferenceUrl = "http://llama.invalid:8080", MetricsUrl = "http://wrong.invalid:1",
         });
@@ -50,7 +62,7 @@ public class MetricsSourceFactoryTests
     [Fact]
     public void Vllm_StillResolvesToThePrometheusSource()
     {
-        var source = new MetricsSourceFactory(new Factory(new RecordingHandler()))
+        var source = NewFactory(new RecordingHandler())
             .Create(new SourceInfo { Type = SourceType.Vllm, MetricsUrl = "http://h:9999" });
         Assert.IsType<VllmPrometheusSource>(source);
     }
@@ -68,10 +80,21 @@ public class MetricsSourceFactoryTests
     [Fact]
     public void Strata_ResolvesToTheStrataSource_NotTheVllmOne()
     {
-        var source = new MetricsSourceFactory(new Factory(new RecordingHandler()))
+        var source = NewFactory(new RecordingHandler())
             .Create(new SourceInfo { Type = SourceType.Strata, MetricsUrl = "http://h:9999" });
         Assert.IsType<StrataPrometheusSource>(source);
         Assert.Equal(SourceType.Strata, source.Type);
+    }
+
+    /// <summary>Xenithium Integration doc, section 12.4: same "fails loudly if the default arm
+    /// starts matching" guard as the Strata row above.</summary>
+    [Fact]
+    public void Xenithium_ResolvesToTheXenithiumSource_NotTheVllmOne()
+    {
+        var source = NewFactory(new RecordingHandler())
+            .Create(new SourceInfo { Type = SourceType.Xenithium, MetricsUrl = "http://h:9999" });
+        Assert.IsType<XenithiumPrometheusSource>(source);
+        Assert.Equal(SourceType.Xenithium, source.Type);
     }
 
     /// <summary>S2.1: the vLLM path is unchanged (no Accept header, its existing,
@@ -82,13 +105,13 @@ public class MetricsSourceFactoryTests
     public async Task Vllm_SendsNoAcceptHeader_StrataSendsThePrometheusDialectHeader()
     {
         var vllmHandler = new RecordingHandler();
-        await new MetricsSourceFactory(new Factory(vllmHandler))
+        await NewFactory(vllmHandler)
             .Create(new SourceInfo { Type = SourceType.Vllm, MetricsUrl = "http://h:9999" })
             .ScrapeAsync();
         Assert.Empty(vllmHandler.FullRequests.Single().Headers.Accept);
 
         var strataHandler = new RecordingHandler();
-        await new MetricsSourceFactory(new Factory(strataHandler))
+        await NewFactory(strataHandler)
             .Create(new SourceInfo { Type = SourceType.Strata, MetricsUrl = "http://h:9999" })
             .ScrapeAsync();
         Assert.Equal("text/plain; version=0.0.4", strataHandler.FullRequests.Single().Headers.Accept.ToString());

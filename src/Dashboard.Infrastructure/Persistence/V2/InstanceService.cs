@@ -47,7 +47,10 @@ public sealed class InstanceService : IInstanceService
         if (string.IsNullOrWhiteSpace(instance.Label))
             throw new ArgumentException("An instance must have a label.");
         if (!Dashboard.Core.Models.EngineCapabilities.IsKnownEngine(instance.Engine))
-            throw new ArgumentException($"Unknown engine '{instance.Engine}' -- expected 'vllm' or 'llamacpp'.");
+        {
+            var known = string.Join(", ", Dashboard.Core.Models.EngineCapabilities.Options.Select(o => $"'{o.Storage}'"));
+            throw new ArgumentException($"Unknown engine '{instance.Engine}' -- expected one of {known}.");
+        }
         if (string.IsNullOrWhiteSpace(instance.ProxySlug) || !SlugPattern.IsMatch(instance.ProxySlug))
         {
             throw new ArgumentException(

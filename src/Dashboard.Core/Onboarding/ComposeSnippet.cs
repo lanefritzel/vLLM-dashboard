@@ -68,6 +68,14 @@ public static class ComposeSnippet
         if (!EngineCapabilities.Options.Any(o => o.Type == r.Engine))
             throw new NotSupportedException($"No supervisor image exists for engine '{r.Engine}'.");
 
+        // Xenithium Integration doc, section 8/12.8: under the hybrid/console-API-client
+        // architecture, the dashboard never builds or runs Xenithium itself -- the console
+        // already running on its host owns that. There is no Dockerfile/compose service to
+        // generate; the onboarding text instead says how to point an instance at the console
+        // that's already there.
+        if (r.Engine == SourceType.Xenithium)
+            return GenerateXenithiumNote(r);
+
         var vllm = r.Engine == SourceType.Vllm;
         var strata = r.Engine == SourceType.Strata;
         var stateVolume = r.ServiceName + "-state";
@@ -129,6 +137,23 @@ public static class ComposeSnippet
         lines.Add($"#   {stateVolume}:");
         return string.Join("\n", lines) + "\n";
     }
+
+    /// <summary>No compose service: Xenithium's own console (already running on its host,
+    /// section 2) is the process owner. This instance just needs to point at it -- the
+    /// console's address and its <c>XEN_CONSOLE_TOKEN</c> (section 4.10), plus the engine's own
+    /// port for the normal metrics scrape (section 4.2).</summary>
+    private static string GenerateXenithiumNote(ComposeSnippetRequest r) => string.Join("\n",
+    [
+        "# Xenithium has no supervisor to build or run here -- its own web console",
+        "# (xenithium-launch --web) already owns the model server's lifecycle on its host.",
+        "#",
+        "# Point this instance at that console instead of adding a compose service:",
+        "#   - Engine instance's host/port: the console's own address (default port 8800)",
+        "#   - Console token: XEN_CONSOLE_TOKEN from that host's config/console.env",
+        "#     (or run `scripts/console.sh token` on that host to print it)",
+        "#   - Metrics URL: the engine's own port (default 8087) -- scraped directly,",
+        "#     unchanged from how every other engine's /metrics is read",
+    ]) + "\n";
 
     private static void AppendBuildArgs(List<string> lines, ComposeSnippetRequest r, SourceType engine)
     {

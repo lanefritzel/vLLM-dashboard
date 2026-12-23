@@ -161,6 +161,52 @@
                 </UiField>
             </div>
         }
+        else if (Engine == SourceType.Xenithium)
+        {
+            <div class="col-md-12">
+                <Callout Tone="info" Title="No served name or context size here">
+                    Xenithium's served name and context come from the dials below (config keys
+                    pushed via the console API), not from the common fields above -- neither is
+                    sent by this form for Xenithium.
+                </Callout>
+            </div>
+            <div class="col-md-12"><div class="card-title mb-0">Xenithium dials</div></div>
+            <div class="col-md-4">
+                <UiField Label="Served name (XEN_SERVED_NAME)" For="rc-xen-served-name">
+                    <UiInput Id="rc-xen-served-name" Value="@(_xenServedName ?? "")" ValueChanged="@(v => _xenServedName = string.IsNullOrWhiteSpace(v) ? null : v)" Placeholder="engine default" />
+                </UiField>
+            </div>
+            <div class="col-md-4">
+                <UiField Label="Context (XEN_CONTEXT)" For="rc-xen-context">
+                    <UiInput Id="rc-xen-context" Type="number" Value="@_xenContext?.ToString()" ValueChanged="@(v => _xenContext = int.TryParse(v, out var n) ? n : null)" Placeholder="engine default" />
+                </UiField>
+            </div>
+            <div class="col-md-4">
+                <UiField Label="Slots (XEN_SLOTS)" For="rc-xen-slots">
+                    <UiInput Id="rc-xen-slots" Type="number" Value="@_xenSlots?.ToString()" ValueChanged="@(v => _xenSlots = int.TryParse(v, out var n) ? n : null)" Placeholder="engine default" />
+                </UiField>
+            </div>
+            <div class="col-md-4">
+                <UiField Label="KV pool tokens (XEN_KV_POOL_TOKENS)" For="rc-xen-kv-pool">
+                    <UiInput Id="rc-xen-kv-pool" Value="@(_xenKvPoolTokens ?? "")" ValueChanged="@(v => _xenKvPoolTokens = string.IsNullOrWhiteSpace(v) ? null : v)" Placeholder="engine default" />
+                </UiField>
+            </div>
+            <div class="col-md-4">
+                <UiField Label="KV dtype (XEN_KV)" For="rc-xen-kv-dtype">
+                    <UiInput Id="rc-xen-kv-dtype" Value="@(_xenKvDtype ?? "")" ValueChanged="@(v => _xenKvDtype = string.IsNullOrWhiteSpace(v) ? null : v)" Placeholder="engine default" />
+                </UiField>
+            </div>
+            <div class="col-md-4">
+                <UiField Label="Tensor parallelism (XEN_TP)" For="rc-xen-tp">
+                    <UiInput Id="rc-xen-tp" Type="number" Value="@_xenTp?.ToString()" ValueChanged="@(v => _xenTp = int.TryParse(v, out var n) ? n : null)" Placeholder="engine default" />
+                </UiField>
+            </div>
+            <div class="col-md-4">
+                <label class="ui-label" style="display:flex; align-items:center; gap: var(--ui-space-2);">
+                    <input type="checkbox" checked="@(_xenVision ?? false)" @onchange="@(e => _xenVision = (bool)e.Value!)" /> Vision (XEN_VISION)
+                </label>
+            </div>
+        }
         else
         {
         <div class="col-md-12"><div class="card-title mb-0">@(EngineCapabilities.Has(Engine, EngineCapability.TuningDials) ? "Sizing & memory" : "Sizing")</div></div>
@@ -336,9 +382,11 @@
 
     private string ServedNameHint =>
         "Pre-filled from the instance's currently-active served name (or \"main\" when nothing is active). A different value here changes what API clients request this model by once swapped in — you'll be asked to confirm that at swap time."
-        + (!EngineCapabilities.SetsNameAndContextViaArgv(Engine)
+        + (Engine == SourceType.Strata
             ? " Strata's served name is a config alias, not an argv flag -- not sent by this form yet."
-            : EngineCapabilities.Has(Engine, EngineCapability.TuningDials) ? "" : $" Passed to {EngineCapabilities.DisplayName(Engine)} as {EngineCapabilities.ServedNameFlag(Engine)}.");
+            : Engine == SourceType.Xenithium
+                ? " Xenithium's served name is a config key, not an argv flag -- not sent by this form yet."
+                : EngineCapabilities.Has(Engine, EngineCapability.TuningDials) ? "" : $" Passed to {EngineCapabilities.DisplayName(Engine)} as {EngineCapabilities.ServedNameFlag(Engine)}.");
 
     /// <summary>The model picked for validation context (model-dependent rules) --
     /// null skips those, same as a recipe being model-agnostic at save time.</summary>
@@ -379,6 +427,13 @@
     private int? _vramReserveMib;
     private string? _context;
     private string? _drafting;
+    private string? _xenServedName;
+    private int? _xenContext;
+    private int? _xenSlots;
+    private string? _xenKvPoolTokens;
+    private string? _xenKvDtype;
+    private int? _xenTp;
+    private bool? _xenVision;
     private List<(string Key, string Value)> _extraArgs = new();
     private List<(string Key, string Value)> _extraEnv = new();
 
@@ -426,6 +481,13 @@
         _vramReserveMib = Model.VramReserveMib;
         _context = Model.Context;
         _drafting = Model.Drafting;
+        _xenServedName = Model.XenithiumServedName;
+        _xenContext = Model.XenithiumContext;
+        _xenSlots = Model.XenithiumSlots;
+        _xenKvPoolTokens = Model.XenithiumKvPoolTokens;
+        _xenKvDtype = Model.XenithiumKvDtype;
+        _xenTp = Model.XenithiumTp;
+        _xenVision = Model.XenithiumVision;
         _extraArgs = ParseRows(Model.ExtraArgs);
         _extraEnv = ParseRows(Model.ExtraEnv);
 
@@ -488,6 +550,13 @@
         VramReserveMib = _vramReserveMib,
         Context = _context,
         Drafting = _drafting,
+        XenithiumServedName = _xenServedName,
+        XenithiumContext = _xenContext,
+        XenithiumSlots = _xenSlots,
+        XenithiumKvPoolTokens = _xenKvPoolTokens,
+        XenithiumKvDtype = _xenKvDtype,
+        XenithiumTp = _xenTp,
+        XenithiumVision = _xenVision,
         ExtraArgs = SerializeRows(_extraArgs),
         ExtraEnv = SerializeRows(_extraEnv),
     };

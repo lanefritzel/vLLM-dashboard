@@ -69,6 +69,21 @@ internal static class CoreRecipeMappers
             ExtraArgs = ParseExtraArgs(recipe.ExtraArgs),
             ExtraEnv = ParseExtraEnv(recipe.ExtraEnv),
         },
+        // ServedModelName/MaxModelLen deliberately NOT read here, same reason as Strata above:
+        // Xenithium's served name and context are XEN_* config keys (ServedName/Context below),
+        // not the shared argv-flag fields (XenithiumRecipe's own doc comment).
+        SourceType.Xenithium => new XenithiumRecipe
+        {
+            ServedName = recipe.XenithiumServedName,
+            Context = recipe.XenithiumContext,
+            Slots = recipe.XenithiumSlots,
+            KvPoolTokens = recipe.XenithiumKvPoolTokens,
+            KvDtype = recipe.XenithiumKvDtype,
+            Tp = recipe.XenithiumTp,
+            Vision = recipe.XenithiumVision,
+            ExtraArgs = ParseExtraArgs(recipe.ExtraArgs),
+            ExtraEnv = ParseExtraEnv(recipe.ExtraEnv),
+        },
         _ => throw new NotSupportedException($"No recipe mapping for engine '{engine}'."),
     };
 

@@ -1003,6 +1003,27 @@ namespace Dashboard.Infrastructure.Migrations
                     b.Property<int?>("VramReserveMib")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("XenithiumContext")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("XenithiumKvDtype")
+                        .HasColumnType("text");
+
+                    b.Property<string>("XenithiumKvPoolTokens")
+                        .HasColumnType("text");
+
+                    b.Property<string>("XenithiumServedName")
+                        .HasColumnType("text");
+
+                    b.Property<int?>("XenithiumSlots")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("XenithiumTp")
+                        .HasColumnType("integer");
+
+                    b.Property<bool?>("XenithiumVision")
+                        .HasColumnType("boolean");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ServerId", "Name")

@@ -112,6 +112,39 @@ public sealed record StrataRecipe : Recipe
     public string? Drafting { get; init; }
 }
 
+/// <summary>Xenithium's dial set (Xenithium Integration doc, section 9 and Appendix D.5 layer 2):
+/// the handful of settings worth a dedicated field, picked from the console's own ~150-setting
+/// "Configure" page (Appendix D.3). Every one of these is an XEN_* config key pushed via
+/// PUT /api/settings/{model_id}, never an argv flag -- same reason the inherited
+/// <see cref="Recipe.ServedModelName"/>/<see cref="Recipe.MaxModelLen"/> are not read here as
+/// StrataRecipe's own ModelAlias/Context pattern (<see cref="StrataRecipe"/>'s doc comment).
+/// Everything else in the console's ~150 settings stays reachable through the inherited
+/// ExtraArgs/ExtraEnv escape hatch as raw XEN_* keys, same as every other engine today.</summary>
+public sealed record XenithiumRecipe : Recipe
+{
+    /// <summary>XEN_SERVED_NAME.</summary>
+    public string? ServedName { get; init; }
+
+    /// <summary>XEN_CONTEXT.</summary>
+    public int? Context { get; init; }
+
+    /// <summary>XEN_SLOTS.</summary>
+    public int? Slots { get; init; }
+
+    /// <summary>XEN_KV_POOL_TOKENS; null/"auto" omits the key and lets the engine size it
+    /// (Appendix D.3: "KV pool: auto (sized for the model)" is the engine's own default).</summary>
+    public string? KvPoolTokens { get; init; }
+
+    /// <summary>XEN_KV, e.g. "int8-v4" (Appendix D.3's "KV cache dtype").</summary>
+    public string? KvDtype { get; init; }
+
+    /// <summary>XEN_TP -- cards used for tensor parallelism (section 13, open question 5).</summary>
+    public int? Tp { get; init; }
+
+    /// <summary>XEN_VISION on/off (Appendix D.3's "Image input").</summary>
+    public bool? Vision { get; init; }
+}
+
 public sealed record RecipeExtraArg(string Key, string? Value);
 
 public sealed record RecipeEnvOverride(string Key, string Value);

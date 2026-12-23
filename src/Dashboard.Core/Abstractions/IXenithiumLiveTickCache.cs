@@ -1,0 +1,21 @@
+namespace Dashboard.Core.Abstractions;
+
+/// <summary>The latest <c>gen_tok_s</c> value Xenithium's own SSE tick stream has reported for a
+/// given instance (Xenithium Integration doc, section 4.6 -- the only place Xenithium reports an
+/// instantaneous tok/s; there is no such gauge on <c>/metrics</c>, section 6.4). Written by a
+/// long-lived SSE reader (one per Xenithium instance), read by the normal metrics scrape so it
+/// can merge the value onto an otherwise-ordinary <c>MetricsSnapshot.LiveTokensPerSec</c> --
+/// the same already-engine-neutral field Strata's own <c>strata:live_tok_s</c> gauge feeds
+/// (Dashboard.Infrastructure.Scrapers.PrometheusParser), so no UI change is needed for either
+/// engine to show it.</summary>
+public interface IXenithiumLiveTickCache
+{
+    /// <summary>Records the latest tick for this source id (see <c>InstanceSourceId.For</c>).</summary>
+    void Set(string sourceId, double genTokensPerSecond, DateTime atUtc);
+
+    /// <summary>The latest value for this source id, or null if there has never been one or the
+    /// last one is older than the grace window -- same "hold briefly, then admit unknown" rule
+    /// as Dashboard.Web.Metrics.StrataLiveStateDisplay, so a momentary SSE drop doesn't flash
+    /// the tile to empty.</summary>
+    double? TryGet(string sourceId, DateTime nowUtc);
+}

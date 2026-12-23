@@ -308,4 +308,89 @@ public class RecipeEditorDialogTests : BunitContext
         Assert.Equal(32, saved.BlockSize);
         Assert.Equal("qwen3_coder", saved.ToolCallParser);
     }
+
+    /// <summary>Xenithium's served name and context are XEN_* config keys, not argv flags --
+    /// same trap as Strata (doc section 12.8): the no-dials branch must never fall through to
+    /// vLLM's --max-model-len/--served-model-name tokens.</summary>
+    [Fact]
+    public void Xenithium_ShowsNoArgvTokenAnywhereInTheForm()
+    {
+        var cut = RenderEditor(SourceType.Xenithium);
+        foreach (var flag in new[] { "--max-model-len", "--served-model-name", "--alias", "--ctx-size" })
+            Assert.DoesNotContain(flag, cut.Markup);
+    }
+
+    [Fact]
+    public void Xenithium_HidesTheVllmSizingBlock_AndShowsAReasonBearingCalloutInstead()
+    {
+        var cut = RenderEditor(SourceType.Xenithium);
+        Assert.Empty(cut.FindAll("#rc-max-len"));
+        Assert.Contains("No served name or context size here", cut.Markup);
+    }
+
+    [Fact]
+    public void Xenithium_StillShowsTheSharedIdentityFields()
+    {
+        var cut = RenderEditor(SourceType.Xenithium);
+        foreach (var id in new[] { "rc-name", "rc-description", "rc-served-name" })
+            Assert.NotEmpty(cut.FindAll("#" + id));
+    }
+
+    private static readonly string[] XenithiumDialIds =
+    [
+        "rc-xen-served-name", "rc-xen-context", "rc-xen-slots", "rc-xen-kv-pool", "rc-xen-kv-dtype", "rc-xen-tp",
+    ];
+
+    [Fact]
+    public void Xenithium_ShowsItsOwnDials()
+    {
+        var cut = RenderEditor(SourceType.Xenithium);
+        foreach (var id in XenithiumDialIds)
+            Assert.NotEmpty(cut.FindAll("#" + id));
+        Assert.Contains("Vision", cut.Markup);
+    }
+
+    [Fact]
+    public void Vllm_NeverShowsTheXenithiumDials()
+    {
+        var cut = RenderEditor(SourceType.Vllm);
+        foreach (var id in XenithiumDialIds)
+            Assert.Empty(cut.FindAll("#" + id));
+    }
+
+    [Fact]
+    public void LlamaCpp_NeverShowsTheXenithiumDials()
+    {
+        var cut = RenderEditor(SourceType.LlamaCpp);
+        foreach (var id in XenithiumDialIds)
+            Assert.Empty(cut.FindAll("#" + id));
+    }
+
+    [Fact]
+    public void Xenithium_DialsPrefillFromTheRecipe_AndRoundTripThroughSave()
+    {
+        var recipe = new Recipe
+        {
+            Id = 4, ServerId = 1, Name = "r", ServedModelName = "main", MaxModelLen = 4096,
+            XenithiumServedName = "lab", XenithiumContext = 32768, XenithiumSlots = 4,
+            XenithiumKvPoolTokens = "8192", XenithiumKvDtype = "fp8", XenithiumTp = 2, XenithiumVision = true,
+        };
+        var cut = RenderEditor(SourceType.Xenithium, recipe);
+
+        Assert.Equal("lab", cut.Find("#rc-xen-served-name").GetAttribute("value"));
+        Assert.Equal("32768", cut.Find("#rc-xen-context").GetAttribute("value"));
+        Assert.Equal("4", cut.Find("#rc-xen-slots").GetAttribute("value"));
+
+        cut.Find("#rc-xen-served-name").Input("renamed-served");
+        cut.Find("form#recipe-form").Submit();
+
+        var saved = Assert.Single(_saved);
+        Assert.Equal("renamed-served", saved.XenithiumServedName);
+        Assert.Equal(32768, saved.XenithiumContext);
+        Assert.Equal(4, saved.XenithiumSlots);
+        Assert.Equal("8192", saved.XenithiumKvPoolTokens);
+        Assert.Equal("fp8", saved.XenithiumKvDtype);
+        Assert.Equal(2, saved.XenithiumTp);
+        Assert.True(saved.XenithiumVision);
+    }
 }

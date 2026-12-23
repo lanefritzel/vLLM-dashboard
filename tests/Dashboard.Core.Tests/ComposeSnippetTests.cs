@@ -163,13 +163,27 @@ public class ComposeSnippetTests
     [Fact]
     public void EveryEngineAndGpuCombination_ProducesASnippet_SameInputsSameText()
     {
-        foreach (var option in EngineCapabilities.Options)
+        // Xenithium (Xenithium Integration doc, section 8/12.8) has no compose service at all --
+        // there is nothing for the dashboard to build or run, so it has no ADMIN_PORT either.
+        // Checked separately, below.
+        foreach (var option in EngineCapabilities.Options.Where(o => o.Type != SourceType.Xenithium))
             foreach (var gpu in Enum.GetValues<GpuVendor>())
             {
                 var a = ComposeSnippet.Generate(Req(option.Type, gpu));
                 Assert.Equal(a, ComposeSnippet.Generate(Req(option.Type, gpu)));
                 Assert.Contains("ADMIN_PORT", a);
             }
+    }
+
+    [Fact]
+    public void Xenithium_HasNoComposeService_ItPointsAtTheExistingConsoleInstead()
+    {
+        var text = ComposeSnippet.Generate(Req(SourceType.Xenithium, GpuVendor.None));
+
+        Assert.DoesNotContain("ADMIN_PORT", text);
+        Assert.DoesNotContain("build:", text);
+        Assert.Contains("XEN_CONSOLE_TOKEN", text);
+        Assert.Equal(text, ComposeSnippet.Generate(Req(SourceType.Xenithium, GpuVendor.None)));
     }
 
     [Fact]
