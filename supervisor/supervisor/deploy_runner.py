@@ -54,7 +54,7 @@ from .engines import (
     tracker_for,
 )
 from .state import StateStore, SupervisorState
-from .xenithium_session import XenithiumSession
+from .xenithium_session import XenithiumApiError, XenithiumSession
 
 RELEASING_GPU_INITIAL_WAIT_SECONDS = 2.0
 RELEASING_GPU_MAX_WAIT_SECONDS = 10.0
@@ -599,6 +599,27 @@ class DeployRunner:
         except (OSError, subprocess.SubprocessError):
             pass
 
+    @staticmethod
+    def _xenithium_api_failure_report(exc: XenithiumApiError) -> FailureReport:
+        """Tells an auth failure (wrong/rotated XEN_CONSOLE_TOKEN) apart from the console
+        simply being unreachable, since the first one has a concrete fix a human can act
+        on and the second one doesn't. The token lives in a file on the console's own
+        host (config/console.env), not in this container, so it survives this
+        supervisor's own restarts -- it only goes bad if someone rotates it by hand."""
+        msg = str(exc)
+        if "401" in msg or "403" in msg:
+            return FailureReport(
+                reason="xenithium_console_auth_failed",
+                exit_code=None,
+                log_tail=(
+                    f"{msg}. The console token is likely wrong or was rotated -- get the "
+                    "current one via `scripts/console.sh token` on the Xenithium host, or "
+                    "its console's Keys screen, then update XEN_CONSOLE_TOKEN in this "
+                    "instance's supervisor service and redeploy."
+                ),
+            )
+        return FailureReport(reason="xenithium_console_unreachable", exit_code=None, log_tail=msg)
+
     async def _run_xenithium_deploy(
         self,
         argv: list[str],
@@ -636,21 +657,41 @@ class DeployRunner:
         self._xenithium_watch_stop = stop_watch
         watch_thread = threading.Thread(target=session.watch_events, args=(events.put, stop_watch), daemon=True)
 
-        if await asyncio.to_thread(session.is_serving):
-            self._record(deployment_id, "stopping")
-            await asyncio.to_thread(session.stop)
-            # Decision D: no "releasing_gpu" step here -- confirmed live (2026-12-22, a real
-            # stop/relaunch cycle against tes.home) that the console's state=stopped and the
-            # engine process actually exiting happen in the same instant, so there is no
-            # separate VRAM-drain window to wait out the way every other engine's GPU backend
-            # query does.
+        try:
+            if await asyncio.to_thread(session.is_serving):
+                self._record(deployment_id, "stopping")
+                await asyncio.to_thread(session.stop)
+                # Decision D: no "releasing_gpu" step here -- confirmed live (2026-12-22, a real
+                # stop/relaunch cycle against tes.home) that the console's state=stopped and the
+                # engine process actually exiting happen in the same instant, so there is no
+                # separate VRAM-drain window to wait out the way every other engine's GPU backend
+                # query does.
 
-        if settings:
-            await asyncio.to_thread(session.push_settings, model_id, settings)
+            if settings:
+                await asyncio.to_thread(session.push_settings, model_id, settings)
 
-        watch_thread.start()
-        self._record(deployment_id, "starting")
-        await asyncio.to_thread(session.launch, model_id)
+            watch_thread.start()
+            self._record(deployment_id, "starting")
+            await asyncio.to_thread(session.launch, model_id)
+        except XenithiumApiError as exc:
+            # Console sign-in/API calls raise here before the event-watch loop below ever
+            # gets a chance to see a "failed" state -- most commonly a wrong or rotated
+            # XEN_CONSOLE_TOKEN. Without this, the exception would propagate out of
+            # _run_deploy uncaught (no generic except Exception wraps it there), surfacing
+            # as a raw 500 instead of the same FailureReport/log_tail every other failure
+            # already renders through (Deployments.razor, SwapCeremonyDialog.razor).
+            stop_watch.set()
+            self._xenithium_watch_stop = None
+            report = self._xenithium_api_failure_report(exc)
+            self._last_failure_report = report
+            self._record(deployment_id, "failed", report.to_dict())
+            self._push_report(deployment_id, report)
+            state = self._state_store.load() or SupervisorState()
+            state.last_argv = argv
+            state.last_run_outcome = "failed"
+            state.last_failure_report = report.to_dict()
+            self._state_store.save(state)
+            return False
 
         # Decision B: the deploy's own progress comes from the same /api/events subscription
         # decision E later hands off to crash-watch -- never a poll of GET /api/server.

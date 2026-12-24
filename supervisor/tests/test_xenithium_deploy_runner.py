@@ -124,6 +124,30 @@ def test_deploy_fails_when_the_console_reports_state_failed(tmp_path):
         console.stop()
 
 
+def test_deploy_reports_a_clear_failure_when_the_console_token_is_wrong(tmp_path):
+    console = FakeXenithiumConsole(token="the-real-token")
+    try:
+        pm = ProcessManager()
+        runner = DeployRunner(
+            pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path),
+            engine=XENITHIUM, xenithium_console_url=console.base_url,
+            xenithium_console_token="a-stale-or-mistyped-token",
+        )
+        try:
+            ok = run(runner.deploy_and_wait(["--model-id", "model-a"], deployment_id="d1", health_timeout=10))
+        finally:
+            pm.stop()
+
+        assert ok is False
+        assert runner.state == "failed"
+        assert runner.last_failure_report is not None
+        assert runner.last_failure_report.reason == "xenithium_console_auth_failed"
+        assert "scripts/console.sh token" in runner.last_failure_report.log_tail
+        assert console.model_id is None  # never got past sign-in
+    finally:
+        console.stop()
+
+
 def test_deploy_without_a_model_id_fails_fast_with_no_console_calls(tmp_path):
     console = FakeXenithiumConsole()
     try:

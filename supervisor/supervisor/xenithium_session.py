@@ -193,7 +193,11 @@ class XenithiumSession:
                         except ValueError:
                             continue
                         on_event(payload)
-            except (urllib.error.URLError, OSError, ValueError):
+            except (urllib.error.URLError, OSError, ValueError, XenithiumApiError):
+                # XenithiumApiError included: self.sign_in() above raises that, not one of
+                # the other three, on a bad token -- without it here, this thread (started
+                # before the deploy's own launch() call can report that same failure) would
+                # raise unhandled instead of quietly backing off like every other drop does.
                 if stop.is_set():
                     return
                 time.sleep(RECONNECT_DELAY_SECONDS)
