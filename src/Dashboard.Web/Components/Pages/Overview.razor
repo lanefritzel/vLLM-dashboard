@@ -221,10 +221,11 @@ else
         </div>
         @if (_expandChart)
         {
-            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap: var(--ui-space-4); margin-top: var(--ui-space-3);">
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); align-items:start; gap: var(--ui-space-4); margin-top: var(--ui-space-3);">
                 @foreach (var w in WidgetCatalog.Widgets)
                 {
-                    <MetricsWidgetHost Definition="@w" Engine="@_instance.EngineType" Mode="MetricsWidgetMode.Expanded" Sample="@_latestSample" />
+                    <MetricsWidgetHost Definition="@w" Engine="@_instance.EngineType" Mode="MetricsWidgetMode.Expanded" Sample="@_latestSample"
+                                        Height="@(_instance.EngineType == SourceType.Xenithium ? "100px" : "240px")" />
                 }
             </div>
         }

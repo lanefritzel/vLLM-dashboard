@@ -23,12 +23,12 @@
 }
 else if (IsAvailable)
 {
-    <ChartCard Title="@Definition.ChartTitle">
+    <ChartCard Title="@Definition.ChartTitle" Height="@Height">
         <HeaderValue>
             <span>@MetricsFormat.Fmt(Definition.Headline(Sample))<span class="ui-chart-header-value-unit">@Definition.Unit</span></span>
         </HeaderValue>
         <ChildContent>
-            <div class="chart-wrap"><canvas id="@Definition.FullCanvasId"></canvas></div>
+            <div class="chart-wrap" style="height:100%;margin-bottom:0;"><canvas id="@Definition.FullCanvasId"></canvas></div>
         </ChildContent>
     </ChartCard>
 }
@@ -38,6 +38,7 @@ else if (IsAvailable)
     [Parameter] public SourceType Engine { get; set; }
     [Parameter] public MetricsSample? Sample { get; set; }
     [Parameter] public MetricsWidgetMode Mode { get; set; } = MetricsWidgetMode.Compact;
+    [Parameter] public string Height { get; set; } = "240px";
 
     private bool IsAvailable => Definition.IsAvailable(Engine);
 }

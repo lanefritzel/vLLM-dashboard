@@ -39,7 +39,21 @@
   display: flex;
   align-items: baseline;
   gap: var(--ui-space-3);
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+/* The title+subtitle group (titlegroup's first child): lets .ui-chart-title
+   truncate instead of wrapping, so a long title's header stays one line tall
+   regardless of how wide the live HeaderValue next to it gets -- a wrap here
+   used to grow just that one card (every ChartCard sizes to its own content,
+   not its row) by a header line every time a value's digit count changed,
+   reflowing everything below it on every live update (confirmed live,
+   "Speculative decoding: draft acceptance (%)" vs. its % value, 2026-12-24). */
+.ui-chart-header-titlegroup > div:first-child {
+  min-width: 0;
+  overflow: hidden;
 }
 
 .ui-chart-header-value {
@@ -61,6 +75,9 @@
   margin: 0;
   font-size: var(--ui-text-md);
   font-weight: 650;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .ui-chart-subtitle {
@@ -117,8 +134,6 @@
 
 .ui-chart-card-body {
   position: relative;
-  min-height: 220px;
-  max-height: 260px;
 }
 
 .ui-chart-card-body canvas {
@@ -163,5 +178,4 @@
 /* Responsive: chart height */
 @media (max-width: 1024px) {
   .chart-wrap { height: 200px; }
-  .ui-chart-card-body { min-height: 200px; }
 }
