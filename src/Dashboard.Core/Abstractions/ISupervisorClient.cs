@@ -82,4 +82,22 @@ public interface ISupervisorClient
     /// (i.e. already substituted via <see cref="Dashboard.Core.Recipes.ArgBuilderCommon.ContainerModelPath"/>,
     /// not the raw host path stored on the model row).</summary>
     Task DeleteModelFilesAsync(string adminUrl, string path, CancellationToken ct = default);
+
+    /// <summary>GET /admin/xenithium/catalogue -- the engine-wide setting list (Xenithium
+    /// Integration doc Appendix D.5 layer 1), for the recipe editor's category groups.
+    /// Only valid against a Xenithium-engine supervisor; throws <see cref="SupervisorApiException"/>
+    /// with StatusCode 400 otherwise.</summary>
+    Task<XenithiumCatalogue> GetXenithiumCatalogueAsync(string adminUrl, CancellationToken ct = default);
+
+    /// <summary>GET /admin/xenithium/settings/{modelId} -- the model's current saved values,
+    /// for prefilling the category-group inputs with what's actually applied.</summary>
+    Task<XenithiumSettingsResponse> GetXenithiumSettingsAsync(string adminUrl, string modelId, CancellationToken ct = default);
+
+    /// <summary>POST /admin/xenithium/plan -- the memory-cost preview (Appendix D.4/D.5 layer 3).
+    /// <paramref name="values"/> overlays the model's current saved settings for the base plan;
+    /// omit it to plan the model's saved settings as-is. <paramref name="variantValues"/> (up to 16)
+    /// compares <paramref name="variantKey"/> at each of those values alongside the base plan.</summary>
+    Task<XenithiumPlanResult> PlanXenithiumSettingAsync(
+        string adminUrl, string modelId, IReadOnlyDictionary<string, string>? values = null,
+        string? variantKey = null, IReadOnlyList<string>? variantValues = null, CancellationToken ct = default);
 }

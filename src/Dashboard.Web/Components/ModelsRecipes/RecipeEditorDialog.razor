@@ -1,6 +1,9 @@
 @using Dashboard.Core.Models
+@using Dashboard.Core.Abstractions
+@using Dashboard.Core.Supervisor
 @using Dashboard.Infrastructure.Persistence.V2
 @inject IRecipeService Recipes
+@inject ISupervisorClient Supervisor
 
 <Dialog Title="@($"{(IsNew ? "New recipe" : "Edit recipe")} — {Model.Name}")" Size="lg"
         Open="true" OpenChanged="@(open => { if (!open) _ = RequestCancel(); })"
@@ -180,16 +183,28 @@
                 <UiField Label="Context (XEN_CONTEXT)" For="rc-xen-context">
                     <UiInput Id="rc-xen-context" Type="number" Value="@_xenContext?.ToString()" ValueChanged="@(v => _xenContext = int.TryParse(v, out var n) ? n : null)" Placeholder="engine default" />
                 </UiField>
+                @if (CanPreviewXenithiumPlan)
+                {
+                    <UiButton Variant="ghost" Size="sm" OnClick="@(() => PreviewXenithiumPlanAsync("XEN_CONTEXT"))">See memory cost</UiButton>
+                }
             </div>
             <div class="col-md-4">
                 <UiField Label="Slots (XEN_SLOTS)" For="rc-xen-slots">
                     <UiInput Id="rc-xen-slots" Type="number" Value="@_xenSlots?.ToString()" ValueChanged="@(v => _xenSlots = int.TryParse(v, out var n) ? n : null)" Placeholder="engine default" />
                 </UiField>
+                @if (CanPreviewXenithiumPlan)
+                {
+                    <UiButton Variant="ghost" Size="sm" OnClick="@(() => PreviewXenithiumPlanAsync("XEN_SLOTS"))">See memory cost</UiButton>
+                }
             </div>
             <div class="col-md-4">
                 <UiField Label="KV pool tokens (XEN_KV_POOL_TOKENS)" For="rc-xen-kv-pool">
                     <UiInput Id="rc-xen-kv-pool" Value="@(_xenKvPoolTokens ?? "")" ValueChanged="@(v => _xenKvPoolTokens = string.IsNullOrWhiteSpace(v) ? null : v)" Placeholder="engine default" />
                 </UiField>
+                @if (CanPreviewXenithiumPlan)
+                {
+                    <UiButton Variant="ghost" Size="sm" OnClick="@(() => PreviewXenithiumPlanAsync("XEN_KV_POOL_TOKENS"))">See memory cost</UiButton>
+                }
             </div>
             <div class="col-md-4">
                 <UiField Label="KV dtype (XEN_KV)" For="rc-xen-kv-dtype">
@@ -205,6 +220,106 @@
                 <label class="ui-label" style="display:flex; align-items:center; gap: var(--ui-space-2);">
                     <input type="checkbox" checked="@(_xenVision ?? false)" @onchange="@(e => _xenVision = (bool)e.Value!)" /> Vision (XEN_VISION)
                 </label>
+            </div>
+
+            @if (!CanPreviewXenithiumPlan)
+            {
+                <div class="col-md-12">
+                    <Callout Tone="info">Pick a served model on this instance to preview memory cost for these dials.</Callout>
+                </div>
+            }
+            @if (_xenPlanLoading)
+            {
+                <div class="col-md-12"><em>Planning…</em></div>
+            }
+            @if (_xenPlanError is not null)
+            {
+                <div class="col-md-12"><Callout Tone="danger">@_xenPlanError</Callout></div>
+            }
+            @if (_xenPlan is not null)
+            {
+                <div class="col-md-12">
+                    <Callout Tone="@(_xenPlan.Loads ? "success" : "danger")" Title="@($"{(_xenPlan.Loads ? "✓ Loads" : "✕ Does not load")} — {_xenPlanDialKey}")">
+                        @if (_xenPlan.Cards.Count > 0)
+                        {
+                            <div>@string.Join(" · ", _xenPlan.Cards[0].Parts.Select(p => $"{p.Label} {p.Gib:0.##} GiB"))</div>
+                        }
+                        @if (_xenPlan.Kv is not null)
+                        {
+                            <div>KV pool: @_xenPlan.Kv.PerCardGib.ToString("0.##") GiB/card · @_xenPlan.Kv.Contexts.ToString("0.#")× max context</div>
+                        }
+                        @if (_xenPlan.Host is not null)
+                        {
+                            <div>Host RAM pinned: @_xenPlan.Host.PinnedGib.ToString("0.##") GiB · @_xenPlan.Host.FreeGib.ToString("0.##") GiB free</div>
+                        }
+                        @if (_xenPlan.Experts is not null)
+                        {
+                            <div>Experts: @_xenPlan.Experts.Hot.ToString("N0") in VRAM (@_xenPlan.Experts.HotGib.ToString("0.##") GiB), @(_xenPlan.Experts.Total - _xenPlan.Experts.Hot).ToString("N0") in host RAM</div>
+                        }
+                        @if (_xenPlan.Problems.Count > 0)
+                        {
+                            <div style="color: var(--ui-danger, #c00);">@string.Join("; ", _xenPlan.Problems.Select(p => p.ToString()))</div>
+                        }
+                    </Callout>
+                </div>
+            }
+
+            <div class="col-md-12">
+                <details>
+                    <summary style="cursor:pointer" class="card-title d-inline details-toggle">More Xenithium settings@(_xenCatalogue is not null ? $" ({_xenCatalogue.Settings.Count(s => !_xenDialedKeys.Contains(s.Key))})" : "")</summary>
+                    <div class="row g-2 mt-2">
+                        @if (_xenCatalogueLoading)
+                        {
+                            <div class="col-md-12"><em>Loading the engine's full setting list…</em></div>
+                        }
+                        @if (_xenCatalogueError is not null)
+                        {
+                            <div class="col-md-12"><Callout Tone="warn">@_xenCatalogueError</Callout></div>
+                        }
+                        @if (_xenCatalogue is null && !_xenCatalogueLoading && _xenCatalogueError is null)
+                        {
+                            <div class="col-md-12"><Callout Tone="info">Connect this server's instance (needs an admin URL) to browse every setting; unlisted keys are still reachable below as raw Extra args.</Callout></div>
+                        }
+                        @if (_xenCatalogue is not null)
+                        {
+                            @foreach (var group in _xenCatalogue.Groups)
+                            {
+                                var groupSettings = _xenCatalogue.Settings.Where(s => s.Group == group && !_xenDialedKeys.Contains(s.Key)).ToList();
+                                if (groupSettings.Count > 0)
+                                {
+                                    <div class="col-md-12">
+                                        <details>
+                                            <summary style="cursor:pointer" class="details-toggle">@group (@groupSettings.Count)</summary>
+                                            <div class="row g-2 mt-1">
+                                                @foreach (var setting in groupSettings)
+                                                {
+                                                    <div class="col-md-4">
+                                                        <UiField Label="@setting.Name" For="@($"rc-xen-cat-{setting.Key}")" Hint="@setting.Help">
+                                                            @if (setting.Values.Count > 0)
+                                                            {
+                                                                <UiSelect Id="@($"rc-xen-cat-{setting.Key}")" Value="@ExtraArgValue(setting.Key)" ValueChanged="@(v => SetExtraArgValue(setting.Key, v))">
+                                                                    <option value="">Engine default</option>
+                                                                    @foreach (var value in setting.Values)
+                                                                    {
+                                                                        <option value="@value">@(setting.Labels.GetValueOrDefault(value, value))</option>
+                                                                    }
+                                                                </UiSelect>
+                                                            }
+                                                            else
+                                                            {
+                                                                <UiInput Id="@($"rc-xen-cat-{setting.Key}")" Value="@ExtraArgValue(setting.Key)" ValueChanged="@(v => SetExtraArgValue(setting.Key, v))" Placeholder="engine default" />
+                                                            }
+                                                        </UiField>
+                                                    </div>
+                                                }
+                                            </div>
+                                        </details>
+                                    </div>
+                                }
+                            }
+                        }
+                    </div>
+                </details>
             </div>
         }
         else
@@ -392,6 +507,20 @@
     /// null skips those, same as a recipe being model-agnostic at save time.</summary>
     [Parameter] public int? ModelIdForValidation { get; set; }
 
+    /// <summary>The console's own model_id for <see cref="ModelIdForValidation"/> -- its model
+    /// folder's own name (<see cref="Dashboard.Core.Recipes.XenithiumArgBuilder"/>'s own doc comment:
+    /// "the last segment of RecipeModel.Path"), resolved by the caller since this dialog is never
+    /// given the catalog <c>Model</c> row itself, only its id. Null skips the memory-cost preview
+    /// (<see cref="CanPreviewXenithiumPlan"/>) the same way a null <see cref="ModelIdForValidation"/>
+    /// skips model-dependent validation -- there is simply nothing to plan yet.</summary>
+    [Parameter] public string? XenithiumModelId { get; set; }
+
+    /// <summary>The selected instance's supervisor admin URL -- needed to reach the Xenithium
+    /// console's catalogue/plan passthrough routes (<see cref="ISupervisorClient"/>). Null for an
+    /// instance that hasn't registered a supervisor yet; both the category groups and the
+    /// memory-cost preview are skipped (with an explanatory Callout) rather than erroring.</summary>
+    [Parameter] public string? AdminUrl { get; set; }
+
     [Parameter] public EventCallback<Recipe> OnSaved { get; set; }
     [Parameter] public EventCallback OnCancelled { get; set; }
 
@@ -441,6 +570,110 @@
     private string? _error;
     private List<string> _hardBlocks = new();
     private List<string> _softWarnings = new();
+
+    // Xenithium Integration doc Appendix D.5: keys already surfaced as one of the seven
+    // dedicated dials above, or intrinsic to the model/network (not a per-recipe dial) --
+    // left out of the "More Xenithium settings" category groups below so a setting never
+    // appears twice with two different editors fighting over the same ExtraArgs row.
+    private static readonly HashSet<string> _xenDialedKeys = new(StringComparer.Ordinal)
+    {
+        "XEN_SERVED_NAME", "XEN_CONTEXT", "XEN_SLOTS", "XEN_KV_POOL_TOKENS", "XEN_KV", "XEN_TP", "XEN_VISION",
+        "XEN_MODEL", "XEN_MODELS_DIR", "XEN_HOST", "XEN_PORT",
+    };
+
+    private XenithiumCatalogue? _xenCatalogue;
+    private bool _xenCatalogueLoading;
+    private string? _xenCatalogueError;
+
+    private XenithiumPlanOutcome? _xenPlan;
+    private bool _xenPlanLoading;
+    private string? _xenPlanError;
+    private string? _xenPlanDialKey;
+
+    private bool CanPreviewXenithiumPlan => !string.IsNullOrEmpty(AdminUrl) && !string.IsNullOrEmpty(XenithiumModelId);
+
+    private string ExtraArgValue(string key) => _extraArgs.FirstOrDefault(r => r.Key == key).Value ?? "";
+
+    private void SetExtraArgValue(string key, string value)
+    {
+        var idx = _extraArgs.FindIndex(r => r.Key == key);
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            if (idx >= 0) _extraArgs.RemoveAt(idx);
+            return;
+        }
+        if (idx >= 0) _extraArgs[idx] = (key, value);
+        else _extraArgs.Add((key, value));
+    }
+
+    private async Task LoadXenithiumCatalogueAsync()
+    {
+        if (string.IsNullOrEmpty(AdminUrl) || _xenCatalogueLoading) return;
+        _xenCatalogueLoading = true;
+        _xenCatalogueError = null;
+        try
+        {
+            _xenCatalogue = await Supervisor.GetXenithiumCatalogueAsync(AdminUrl);
+        }
+        catch (Exception ex)
+        {
+            _xenCatalogueError = "Could not load the engine's full setting list: " + ex.Message;
+        }
+        finally
+        {
+            _xenCatalogueLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    /// <summary>The same XEN_* env overlay a real deploy would push, built via the same
+    /// <see cref="Dashboard.Core.Recipes.XenithiumArgBuilder"/> the deploy path uses -- so the
+    /// preview reflects exactly what Save-then-deploy would actually apply, draft dials, raw
+    /// Extra args/env (including any set via the category groups above) all included.</summary>
+    private IReadOnlyDictionary<string, string> BuildXenithiumOverlay()
+    {
+        var recipe = new Dashboard.Core.Recipes.XenithiumRecipe
+        {
+            ServedName = _xenServedName,
+            Context = _xenContext,
+            Slots = _xenSlots,
+            KvPoolTokens = _xenKvPoolTokens,
+            KvDtype = _xenKvDtype,
+            Tp = _xenTp,
+            Vision = _xenVision,
+            ExtraArgs = _extraArgs.Where(r => !string.IsNullOrWhiteSpace(r.Key))
+                .Select(r => new Dashboard.Core.Recipes.RecipeExtraArg(r.Key, r.Value)).ToList(),
+            ExtraEnv = _extraEnv.Where(r => !string.IsNullOrWhiteSpace(r.Key))
+                .Select(r => new Dashboard.Core.Recipes.RecipeEnvOverride(r.Key, r.Value)).ToList(),
+        };
+        var model = new Dashboard.Core.Recipes.RecipeModel { Path = XenithiumModelId ?? "" };
+        var built = Dashboard.Core.Recipes.XenithiumArgBuilder.Build(
+            model, recipe, new Dashboard.Core.Recipes.RecipeInstance(), new Dashboard.Core.Recipes.RecipeServer { ModelsDir = "" });
+        return built.Env;
+    }
+
+    private async Task PreviewXenithiumPlanAsync(string variantKey)
+    {
+        if (!CanPreviewXenithiumPlan) return;
+        _xenPlanLoading = true;
+        _xenPlanError = null;
+        _xenPlanDialKey = variantKey;
+        _xenPlan = null;
+        try
+        {
+            var result = await Supervisor.PlanXenithiumSettingAsync(AdminUrl!, XenithiumModelId!, BuildXenithiumOverlay());
+            _xenPlan = result.Plan;
+        }
+        catch (Exception ex)
+        {
+            _xenPlanError = "Could not plan this setting: " + ex.Message;
+        }
+        finally
+        {
+            _xenPlanLoading = false;
+            StateHasChanged();
+        }
+    }
 
     private RenderFragment DialogFooter => @<text>
         <UiButton Variant="secondary" Size="sm" OnClick="RequestCancel">Cancel</UiButton>
@@ -492,6 +725,9 @@
         _extraEnv = ParseRows(Model.ExtraEnv);
 
         await RevalidateAsync();
+
+        if (Engine == SourceType.Xenithium)
+            await LoadXenithiumCatalogueAsync();
     }
 
     private static List<(string Key, string Value)> ParseRows(string json)

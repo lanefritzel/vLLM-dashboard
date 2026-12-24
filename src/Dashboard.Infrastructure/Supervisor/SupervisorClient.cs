@@ -198,4 +198,30 @@ public sealed class SupervisorClient : ISupervisorClient
         using var response = await client.SendAsync(request, ct);
         await EnsureSuccessAsync(response, ct);
     }
+
+    public async Task<XenithiumCatalogue> GetXenithiumCatalogueAsync(string adminUrl, CancellationToken ct = default)
+    {
+        using var client = NewClient();
+        using var response = await client.GetAsync(Url(adminUrl, "/admin/xenithium/catalogue"), ct);
+        return await ReadAsync<XenithiumCatalogue>(response, ct);
+    }
+
+    public async Task<XenithiumSettingsResponse> GetXenithiumSettingsAsync(string adminUrl, string modelId, CancellationToken ct = default)
+    {
+        using var client = NewClient();
+        using var response = await client.GetAsync(Url(adminUrl, $"/admin/xenithium/settings/{Uri.EscapeDataString(modelId)}"), ct);
+        return await ReadAsync<XenithiumSettingsResponse>(response, ct);
+    }
+
+    public async Task<XenithiumPlanResult> PlanXenithiumSettingAsync(
+        string adminUrl, string modelId, IReadOnlyDictionary<string, string>? values = null,
+        string? variantKey = null, IReadOnlyList<string>? variantValues = null, CancellationToken ct = default)
+    {
+        using var client = NewClient();
+        using var response = await client.PostAsJsonAsync(Url(adminUrl, "/admin/xenithium/plan"), new
+        {
+            model_id = modelId, values, variant_key = variantKey, variant_values = variantValues,
+        }, ct);
+        return await ReadAsync<XenithiumPlanResult>(response, ct);
+    }
 }

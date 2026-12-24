@@ -30,6 +30,10 @@ public class RecipeEditorDialogTests : BunitContext
             h["UpdateAsync"] = a => { var r = (Recipe)a[0]!; _saved.Add(r); return Task.FromResult(r); };
             h["CreateAsync"] = a => { var r = (Recipe)a[0]!; _saved.Add(r); return Task.FromResult(r); };
         }));
+        // Never called by these tests -- AdminUrl/XenithiumModelId are both left null, so neither
+        // the catalogue load nor the memory-cost preview ever reaches this client. Still has to be
+        // registered: the dialog's @inject throws at render time otherwise.
+        Services.AddSingleton(ProxyStub.Create<Dashboard.Core.Abstractions.ISupervisorClient>(_ => { }));
         JSInterop.Mode = JSRuntimeMode.Loose;
         return Render<RecipeEditorDialog>(p => p
             .Add(c => c.Model, recipe ?? new Recipe { Id = 4, ServerId = 1, Name = "r", ServedModelName = "main", MaxModelLen = 4096 })
@@ -131,6 +135,7 @@ public class RecipeEditorDialogTests : BunitContext
                 HardBlocks = [new Dashboard.Core.Recipes.CompatibilityIssue("gpu_mem_range", "must be greater than 0 and at most 1.")],
             });
         }));
+        Services.AddSingleton(ProxyStub.Create<Dashboard.Core.Abstractions.ISupervisorClient>(_ => { }));
         JSInterop.Mode = JSRuntimeMode.Loose;
         var cut = Render<RecipeEditorDialog>(p => p
             .Add(c => c.Model, new Recipe { Id = 4, ServerId = 1, Name = "r", ServedModelName = "main", MaxModelLen = 4096 })

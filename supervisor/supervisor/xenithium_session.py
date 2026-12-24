@@ -130,6 +130,39 @@ class XenithiumSession:
         data = self._request("GET", f"/api/settings/{encoded}")
         return int(data["version"])
 
+    def get_catalogue(self) -> dict:
+        """GET /api/catalogue: the engine-wide list of every named setting (key, name,
+        group, type, values/min/max, default, help) -- confirmed live 2026-12-23. Not
+        model-specific, so safe to call with no model chosen yet."""
+        return self._request("GET", "/api/catalogue")
+
+    def get_settings(self, model_id: str) -> dict:
+        """GET /api/settings/{model_id}: the model's current saved values plus `version`,
+        the same field push_settings' own _settings_version reads -- exposed here as its
+        own call for read-only callers (recipe editor category groups) that have no
+        intent to write."""
+        encoded = urllib.parse.quote(model_id, safe="")
+        return self._request("GET", f"/api/settings/{encoded}")
+
+    def plan(
+        self,
+        model_id: str,
+        values: Optional[dict[str, str]] = None,
+        variant_key: Optional[str] = None,
+        variant_values: Optional[list[str]] = None,
+    ) -> dict:
+        """POST /api/plan: the memory-plan preview (Appendix D.4/Appendix E) -- what this
+        model would use if launched with `values` (falls back to the model's current
+        saved values when omitted), plus up to 16 `variant_values` of one `variant_key`
+        compared side by side. Never touches the live server (confirmed live 2026-12-23:
+        a running server's own state is untouched by this call)."""
+        body: dict = {"model_id": model_id}
+        if values is not None:
+            body["values"] = values
+        if variant_key and variant_values:
+            body["variants"] = {"key": variant_key, "values": variant_values}
+        return self._request("POST", "/api/plan", body)
+
     def push_settings(self, model_id: str, values: dict[str, str]) -> None:
         """Always called right before launch (decided, not conditional on whether the recipe
         changed): one cheap GET+PUT, and avoids tracking/diffing against the last-applied

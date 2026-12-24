@@ -149,6 +149,101 @@ public sealed record SupervisorDownloadStatus
 /// for any non-2xx response the caller needs to react to (409 "already in
 /// flight"/"not serving", 401, 404, etc.) -- callers branch on
 /// <see cref="StatusCode"/> rather than parsing a message string.</summary>
+// Xenithium console passthrough DTOs (Xenithium Integration doc Appendix D.5 layers 1/3) --
+// GET /admin/xenithium/catalogue, GET /admin/xenithium/settings/{model_id}, POST /admin/xenithium/plan.
+// Fields the recipe editor doesn't read (e.g. "aliases", "removed", "preset") are left off rather than
+// modeled -- System.Text.Json ignores an unmapped JSON property by default, it doesn't throw.
+
+public sealed record XenithiumCatalogueSetting
+{
+    public required string Key { get; init; }
+    public required string Name { get; init; }
+    public required string Group { get; init; }
+    public string Type { get; init; } = "text";
+    public string? Unit { get; init; }
+    public List<string> Values { get; init; } = new();
+    public System.Text.Json.JsonElement? Min { get; init; }
+    public System.Text.Json.JsonElement? Max { get; init; }
+    public System.Text.Json.JsonElement? Default { get; init; }
+    public string? Help { get; init; }
+    public Dictionary<string, string> Labels { get; init; } = new();
+    public bool Restart { get; init; }
+    public bool InPlan { get; init; }
+    public bool Relevant { get; init; } = true;
+}
+
+public sealed record XenithiumCatalogue
+{
+    public List<string> Groups { get; init; } = new();
+    public List<XenithiumCatalogueSetting> Settings { get; init; } = new();
+}
+
+public sealed record XenithiumSettingsResponse
+{
+    public long Version { get; init; }
+    public Dictionary<string, string> Values { get; init; } = new();
+}
+
+public sealed record XenithiumPlanCardPart
+{
+    public required string Id { get; init; }
+    public required string Label { get; init; }
+    public double Gib { get; init; }
+}
+
+public sealed record XenithiumPlanCard
+{
+    public int Index { get; init; }
+    public double UsableGib { get; init; }
+    public double FreeGib { get; init; }
+    public List<XenithiumPlanCardPart> Parts { get; init; } = new();
+}
+
+public sealed record XenithiumPlanKv
+{
+    public long? PoolTokens { get; init; }
+    public double PerCardGib { get; init; }
+    public double Contexts { get; init; }
+}
+
+public sealed record XenithiumPlanHost
+{
+    public double PinnedGib { get; init; }
+    public double FreeGib { get; init; }
+    public double PrefixCacheGib { get; init; }
+}
+
+public sealed record XenithiumPlanExperts
+{
+    public int Total { get; init; }
+    public int Hot { get; init; }
+    public double HotGib { get; init; }
+    public double ColdGib { get; init; }
+}
+
+public sealed record XenithiumPlanOutcome
+{
+    public bool Loads { get; init; }
+    public List<XenithiumPlanCard> Cards { get; init; } = new();
+    public XenithiumPlanKv? Kv { get; init; }
+    public XenithiumPlanHost? Host { get; init; }
+    public XenithiumPlanExperts? Experts { get; init; }
+    public List<System.Text.Json.JsonElement> Problems { get; init; } = new();
+    public string? Command { get; init; }
+}
+
+public sealed record XenithiumPlanVariant
+{
+    public required string Value { get; init; }
+    public required XenithiumPlanOutcome Plan { get; init; }
+}
+
+public sealed record XenithiumPlanResult
+{
+    public required XenithiumPlanOutcome Plan { get; init; }
+    public List<XenithiumPlanVariant> Variants { get; init; } = new();
+}
+
 public sealed class SupervisorApiException : Exception
 {
     public int StatusCode { get; }

@@ -13,8 +13,10 @@ from pydantic import BaseModel
 
 from .deploy_runner import DeployInProgressError, DeployRunner, NoDeployInProgressError, NotServingError
 from .downloads import DownloadInProgressError, DownloadManager, DownloadNotFoundError, HfClient, HfRepoError
+from .engines import XENITHIUM
 from .process_manager import ProcessManager
 from .state import Settings, StateStore, SupervisorState
+from .xenithium_session import XenithiumApiError
 
 
 class DeployRequest(BaseModel):
@@ -49,6 +51,13 @@ class StartDownloadRequest(BaseModel):
 
 class DeleteModelRequest(BaseModel):
     path: str
+
+
+class XenithiumPlanRequest(BaseModel):
+    model_id: str
+    values: Optional[dict[str, str]] = None
+    variant_key: Optional[str] = None
+    variant_values: Optional[list[str]] = None
 
 
 # Feature names this build supports beyond baseline -- the dashboard checks
@@ -247,6 +256,37 @@ def create_app(
     @admin.post("/admin/gpu/recheck")
     def gpu_recheck() -> dict:
         return deploy_runner.redetect_gpu_backend().to_dict()
+
+    @admin.get("/admin/xenithium/catalogue")
+    def xenithium_catalogue() -> dict:
+        # Not instance-specific data, but still only meaningful for a Xenithium-engine
+        # supervisor -- 400, not 404, since the path exists, the engine just doesn't match.
+        if deploy_runner.engine != XENITHIUM:
+            raise HTTPException(status_code=400, detail="this instance's engine is not Xenithium")
+        try:
+            return deploy_runner.xenithium_catalogue()
+        except XenithiumApiError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @admin.get("/admin/xenithium/settings/{model_id}")
+    def xenithium_settings(model_id: str) -> dict:
+        if deploy_runner.engine != XENITHIUM:
+            raise HTTPException(status_code=400, detail="this instance's engine is not Xenithium")
+        try:
+            return deploy_runner.xenithium_settings(model_id)
+        except XenithiumApiError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @admin.post("/admin/xenithium/plan")
+    def xenithium_plan(body: XenithiumPlanRequest) -> dict:
+        if deploy_runner.engine != XENITHIUM:
+            raise HTTPException(status_code=400, detail="this instance's engine is not Xenithium")
+        try:
+            return deploy_runner.xenithium_plan(
+                body.model_id, values=body.values, variant_key=body.variant_key, variant_values=body.variant_values,
+            )
+        except XenithiumApiError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     @admin.get("/admin/settings")
     def get_settings() -> dict:

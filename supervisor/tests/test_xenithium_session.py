@@ -87,6 +87,53 @@ def test_push_settings_reads_version_fresh_and_applies_changes():
         console.stop()
 
 
+def test_get_catalogue_returns_the_consoles_catalogue():
+    console = new_console()
+    try:
+        console.catalogue = {"groups": ["Model & network"], "settings": [{"key": "XEN_SLOTS"}], "aliases": {}, "removed": []}
+        session = XenithiumSession(console.base_url, console.token)
+        assert session.get_catalogue() == console.catalogue
+    finally:
+        console.stop()
+
+
+def test_get_settings_returns_version_and_values():
+    console = new_console()
+    try:
+        console.settings_values = {"XEN_CONTEXT": "32768"}
+        session = XenithiumSession(console.base_url, console.token)
+        data = session.get_settings("model-a")
+        assert data == {"version": 1, "values": {"XEN_CONTEXT": "32768"}}
+    finally:
+        console.stop()
+
+
+def test_plan_sends_model_id_values_and_variants():
+    console = new_console()
+    try:
+        console.plan_result = {"plan": {"loads": True, "cards": [], "problems": []}, "variants": [{"value": "65536", "plan": {"loads": True}}]}
+        session = XenithiumSession(console.base_url, console.token)
+        result = session.plan("model-a", values={"XEN_SLOTS": "16"}, variant_key="XEN_KV_POOL_TOKENS", variant_values=["auto", "65536"])
+        assert result == console.plan_result
+        assert console.plan_requests[-1] == {
+            "model_id": "model-a",
+            "values": {"XEN_SLOTS": "16"},
+            "variants": {"key": "XEN_KV_POOL_TOKENS", "values": ["auto", "65536"]},
+        }
+    finally:
+        console.stop()
+
+
+def test_plan_without_variants_or_values_sends_only_model_id():
+    console = new_console()
+    try:
+        session = XenithiumSession(console.base_url, console.token)
+        session.plan("model-a")
+        assert console.plan_requests[-1] == {"model_id": "model-a"}
+    finally:
+        console.stop()
+
+
 def test_launch_stop_restart_cancel_reach_the_right_endpoints():
     console = new_console()
     try:

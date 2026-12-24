@@ -22,6 +22,9 @@ class FakeXenithiumConsole:
         self.settings_version = 1
         self.settings_values: dict[str, str] = {}
         self.unauthorized_once = False  # next authenticated call answers 401, then recovers
+        self.catalogue: dict = {"groups": [], "settings": [], "aliases": {}, "removed": []}
+        self.plan_result: dict = {"plan": {"loads": True, "cards": [], "problems": []}, "variants": []}
+        self.plan_requests: list[dict] = []
         self._lock = threading.Lock()
         self._sessions: set[str] = set()
         self._next_session_id = 1
@@ -137,6 +140,15 @@ class FakeXenithiumConsole:
                 if self.path == "/api/server/cancel":
                     self._json(202, {})
                     return
+                if self.path == "/api/plan":
+                    body = self._body()
+                    if not body.get("model_id"):
+                        self._json(400, {"error": {"code": "invalid", "message": "Name the model: {\"model_id\": \"...\"}."}})
+                        return
+                    with console._lock:
+                        console.plan_requests.append(body)
+                    self._json(200, console.plan_result)
+                    return
                 self._json(404, {"error": {"code": "not_found"}})
 
             def do_PUT(self) -> None:  # noqa: N802
@@ -159,6 +171,9 @@ class FakeXenithiumConsole:
                 with console._lock:
                     console.requests.append({"method": "GET", "path": self.path})
                 if not self._require_console_header() or not self._require_auth():
+                    return
+                if self.path == "/api/catalogue":
+                    self._json(200, console.catalogue)
                     return
                 if self.path == "/api/server":
                     self._json(200, {

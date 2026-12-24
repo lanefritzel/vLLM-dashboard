@@ -269,6 +269,32 @@ class DeployRunner:
     def last_smoke_ok(self) -> Optional[bool]:
         return self._last_smoke_ok
 
+    def xenithium_catalogue(self) -> dict:
+        """Read-only passthrough to the console's GET /api/catalogue (Xenithium Integration
+        doc Appendix D.5 layer 1: category groups for the recipe editor). Caller (admin_api)
+        must already have checked `engine == XENITHIUM` -- this asserts, it doesn't branch,
+        since self._xenithium is only ever constructed for that engine (see __init__)."""
+        assert self._xenithium is not None
+        return self._xenithium.get_catalogue()
+
+    def xenithium_settings(self, model_id: str) -> dict:
+        """Read-only passthrough to GET /api/settings/{model_id} -- the model's current
+        saved values, for prefilling the recipe editor's category-group inputs."""
+        assert self._xenithium is not None
+        return self._xenithium.get_settings(model_id)
+
+    def xenithium_plan(
+        self,
+        model_id: str,
+        values: Optional[dict[str, str]] = None,
+        variant_key: Optional[str] = None,
+        variant_values: Optional[list[str]] = None,
+    ) -> dict:
+        """Read-only passthrough to POST /api/plan -- the memory-cost preview (doc
+        Appendix D.4/D.5 layer 3) for the recipe editor's highest-stakes dials."""
+        assert self._xenithium is not None
+        return self._xenithium.plan(model_id, values=values, variant_key=variant_key, variant_values=variant_values)
+
     def events_for(self, deployment_id: str, after: int = 0) -> list[DeploymentEvent]:
         if deployment_id in self._events:
             events = self._events[deployment_id]

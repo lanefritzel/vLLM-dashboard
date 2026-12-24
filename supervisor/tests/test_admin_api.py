@@ -14,9 +14,12 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from fake_xenithium_console import FakeXenithiumConsole
+
 from supervisor.admin_api import create_app
 from supervisor.deploy_runner import DeployRunner
 from supervisor.downloads import DownloadManager, FakeHfClient
+from supervisor.engines import XENITHIUM
 from supervisor.log_store import DeploymentArchive
 from supervisor.process_manager import ProcessManager
 from supervisor.state import StateStore, SupervisorState
@@ -505,6 +508,74 @@ def test_strata_status_reports_the_childs_build_as_version(tmp_path):
         }
     finally:
         pm.stop()
+
+
+def new_xenithium_client(tmp_path, console: FakeXenithiumConsole) -> TestClient:
+    pm = ProcessManager()
+    runner = DeployRunner(
+        pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path),
+        engine=XENITHIUM, xenithium_console_url=console.base_url, xenithium_console_token=console.token,
+    )
+    return TestClient(create_app(pm, runner, StateStore(tmp_path / "state.json")))
+
+
+def test_xenithium_catalogue_endpoint_proxies_the_console(tmp_path):
+    console = FakeXenithiumConsole()
+    try:
+        console.catalogue = {"groups": ["Model & network"], "settings": [{"key": "XEN_SLOTS"}], "aliases": {}, "removed": []}
+        client = new_xenithium_client(tmp_path, console)
+        resp = client.get("/admin/xenithium/catalogue")
+        assert resp.status_code == 200
+        assert resp.json() == console.catalogue
+    finally:
+        console.stop()
+
+
+def test_xenithium_settings_endpoint_proxies_the_console(tmp_path):
+    console = FakeXenithiumConsole()
+    try:
+        console.settings_values = {"XEN_CONTEXT": "32768"}
+        client = new_xenithium_client(tmp_path, console)
+        resp = client.get("/admin/xenithium/settings/model-a")
+        assert resp.status_code == 200
+        assert resp.json() == {"version": 1, "values": {"XEN_CONTEXT": "32768"}}
+    finally:
+        console.stop()
+
+
+def test_xenithium_plan_endpoint_proxies_the_console(tmp_path):
+    console = FakeXenithiumConsole()
+    try:
+        console.plan_result = {"plan": {"loads": True, "cards": [], "problems": []}, "variants": []}
+        client = new_xenithium_client(tmp_path, console)
+        resp = client.post("/admin/xenithium/plan", json={"model_id": "model-a", "variant_key": "XEN_SLOTS", "variant_values": ["8", "16"]})
+        assert resp.status_code == 200
+        assert resp.json() == console.plan_result
+        assert console.plan_requests[-1] == {"model_id": "model-a", "variants": {"key": "XEN_SLOTS", "values": ["8", "16"]}}
+    finally:
+        console.stop()
+
+
+def test_xenithium_routes_are_400_for_a_non_xenithium_supervisor(tmp_path):
+    client = new_client(tmp_path)
+    assert client.get("/admin/xenithium/catalogue").status_code == 400
+    assert client.get("/admin/xenithium/settings/model-a").status_code == 400
+    assert client.post("/admin/xenithium/plan", json={"model_id": "model-a"}).status_code == 400
+
+
+def test_xenithium_catalogue_endpoint_502s_on_a_console_auth_failure(tmp_path):
+    console = FakeXenithiumConsole()
+    try:
+        pm = ProcessManager()
+        runner = DeployRunner(
+            pm, StateStore(tmp_path / "state.json"), archive=DeploymentArchive(tmp_path),
+            engine=XENITHIUM, xenithium_console_url=console.base_url, xenithium_console_token="wrong-token",
+        )
+        client = TestClient(create_app(pm, runner, StateStore(tmp_path / "state.json")))
+        resp = client.get("/admin/xenithium/catalogue")
+        assert resp.status_code == 502
+    finally:
+        console.stop()
 
 
 def test_status_reports_capabilities(tmp_path):

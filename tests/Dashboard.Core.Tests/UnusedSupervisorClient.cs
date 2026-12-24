@@ -28,4 +28,7 @@ public sealed class UnusedSupervisorClient : ISupervisorClient
     public Task<SupervisorDownloadStatus> GetDownloadAsync(string adminUrl, string downloadId, CancellationToken ct = default) => throw NotUsed();
     public Task CancelDownloadAsync(string adminUrl, string downloadId, CancellationToken ct = default) => throw NotUsed();
     public Task DeleteModelFilesAsync(string adminUrl, string path, CancellationToken ct = default) => throw NotUsed();
+    public Task<XenithiumCatalogue> GetXenithiumCatalogueAsync(string adminUrl, CancellationToken ct = default) => throw NotUsed();
+    public Task<XenithiumSettingsResponse> GetXenithiumSettingsAsync(string adminUrl, string modelId, CancellationToken ct = default) => throw NotUsed();
+    public Task<XenithiumPlanResult> PlanXenithiumSettingAsync(string adminUrl, string modelId, IReadOnlyDictionary<string, string>? values = null, string? variantKey = null, IReadOnlyList<string>? variantValues = null, CancellationToken ct = default) => throw NotUsed();
 }

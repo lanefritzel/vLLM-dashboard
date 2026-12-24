@@ -181,6 +181,7 @@ else
 {
     <RecipeEditorDialog Model="@_editingRecipe" IsNew="@_editingIsNew" ModelIdForValidation="@_servingModelId"
                          Engine="@(_selectedInstance?.EngineType ?? SourceType.Vllm)"
+                         AdminUrl="@_selectedInstance?.AdminUrl" XenithiumModelId="@XenithiumConsoleModelId()"
                          OnCancelled="@(() => _editingRecipe = null)"
                          OnSaved="@OnRecipeSavedAsync" />
 }
@@ -299,6 +300,17 @@ else
     {
         var activeRecipe = _activeDeployment is null ? null : _recipes.FirstOrDefault(r => r.Id == _activeDeployment.RecipeId);
         return activeRecipe?.ServedModelName ?? "main";
+    }
+
+    /// <summary>The console's own model_id for the currently-serving catalog model
+    /// (<see cref="Dashboard.Core.Recipes.XenithiumArgBuilder"/>'s own doc comment: its model
+    /// folder's own name) -- null while nothing is serving, which is exactly when
+    /// RecipeEditorDialog's memory-cost preview has nothing to plan against anyway.</summary>
+    private string? XenithiumConsoleModelId()
+    {
+        var model = _models.FirstOrDefault(m => m.Id == _servingModelId);
+        if (model is null || string.IsNullOrEmpty(model.Path)) return null;
+        return model.Path.TrimEnd('/').Split('/').Last();
     }
 
     private void NewRecipeFromModelAsync(Model model)
