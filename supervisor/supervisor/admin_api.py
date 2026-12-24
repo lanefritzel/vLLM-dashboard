@@ -190,7 +190,7 @@ def create_app(
         # Stop + start the current argv, no config change (P07) -- only
         # valid while actually serving, same rule as /admin/smoke-test.
         try:
-            deployment_id = deploy_runner.restart(deployment_id=body.deployment_id)
+            deployment_id = await deploy_runner.restart(deployment_id=body.deployment_id)
         except NotServingError as exc:
             raise HTTPException(status_code=409, detail={"state": exc.state}) from exc
         except DeployInProgressError as exc:

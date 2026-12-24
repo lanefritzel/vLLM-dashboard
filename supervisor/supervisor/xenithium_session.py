@@ -63,13 +63,18 @@ class XenithiumServerStatus:
         )
 
 
-def _engine_health_url(server_url: str) -> str:
+def _engine_url(server_url: str, path: str) -> str:
     """GET /api/server's own `url` is the console's bind address (e.g.
     "http://0.0.0.0:8087") -- not reachable as-is. network_mode: host (confirmed live) means
-    127.0.0.1 always reaches the same engine, so this only ever rewrites the host part."""
+    127.0.0.1 always reaches the same engine, so this only ever rewrites the host part, for
+    whichever of the engine's own endpoints the caller needs (`/health`, `/xenithium/v1/status`)."""
     parsed = urllib.parse.urlsplit(server_url)
     netloc = f"127.0.0.1:{parsed.port}" if parsed.port else "127.0.0.1"
-    return urllib.parse.urlunsplit(("http", netloc, f"{parsed.path.rstrip('/')}/health", "", ""))
+    return urllib.parse.urlunsplit(("http", netloc, f"{parsed.path.rstrip('/')}{path}", "", ""))
+
+
+def _engine_health_url(server_url: str) -> str:
+    return _engine_url(server_url, "/health")
 
 
 class XenithiumSession:
@@ -199,6 +204,22 @@ class XenithiumSession:
                 return resp.status == 200
         except (urllib.error.URLError, OSError, ValueError):
             return False
+
+    def engine_version(self, server_url: str, timeout: float = 2.0) -> Optional[str]:
+        """The engine's own build string, straight from GET /xenithium/v1/status's `version`
+        field (section 4.3/7 of the Xenithium Integration doc) -- whatever it says, including
+        the literal "unknown" an image built without XEN_BUILD_REV reports (that caveat is the
+        caller's to show, not this method's to hide). None when the engine isn't reachable yet
+        or the field is missing/empty."""
+        try:
+            with urllib.request.urlopen(_engine_url(server_url, "/xenithium/v1/status"), timeout=timeout) as resp:
+                payload = json.loads(resp.read())
+        except (urllib.error.URLError, OSError, ValueError):
+            return None
+        if not isinstance(payload, dict):
+            return None
+        value = payload.get("version")
+        return value if isinstance(value, str) and value else None
 
     def watch_events(self, on_event: Callable[[dict], None], stop: threading.Event) -> None:
         """Blocking -- run this via asyncio.to_thread, the same pattern every other blocking

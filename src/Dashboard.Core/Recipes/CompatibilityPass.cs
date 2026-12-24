@@ -55,7 +55,12 @@ public static class CompatibilityPass
         var hardBlocks = new List<CompatibilityIssue>(recipeOnly.HardBlocks);
         var softWarnings = new List<CompatibilityIssue>(recipeOnly.SoftWarnings);
 
-        if (!string.IsNullOrWhiteSpace(model.Path) && !string.IsNullOrWhiteSpace(server.ModelsDir))
+        // Xenithium's console resolves model paths on its own host (Xenithium Integration doc
+        // section 2) -- the compose snippet deliberately never mounts the server's models_dir
+        // into its (process-less) supervisor container, so a Xenithium catalog model living
+        // outside it is normal, not a misconfiguration this check should catch (code review,
+        // 2026-12-23).
+        if (recipe is not XenithiumRecipe && !string.IsNullOrWhiteSpace(model.Path) && !string.IsNullOrWhiteSpace(server.ModelsDir))
         {
             // Only the server's models_dir itself needs to be mounted into the
             // container (ArgBuilder.ContainerModelPath rewrites any path under
@@ -85,7 +90,11 @@ public static class CompatibilityPass
         if (!string.Equals(model.Status, "available", StringComparison.Ordinal))
             hardBlocks.Add(new CompatibilityIssue("model_not_available", $"This model's status is '{model.Status}', not 'available'."));
 
-        if (model.ConfigMaxPositionEmbeddings is { } maxPositionEmbeddings && recipe.MaxModelLen > maxPositionEmbeddings)
+        // recipe.MaxModelLen is never set for a Xenithium deploy (its real context dial is
+        // XenithiumRecipe.Context, a separate XEN_CONTEXT field) -- comparing the schema's
+        // unused 8192 default against the model's limit here can only misfire, never usefully
+        // catch anything (code review, 2026-12-23).
+        if (recipe is not XenithiumRecipe && model.ConfigMaxPositionEmbeddings is { } maxPositionEmbeddings && recipe.MaxModelLen > maxPositionEmbeddings)
         {
             softWarnings.Add(new CompatibilityIssue(
                 "max_model_len_exceeds_model_limit",

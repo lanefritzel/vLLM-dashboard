@@ -261,7 +261,7 @@ def test_restart_gets_a_new_pid_with_the_same_argv_and_reaches_ready(tmp_path):
         old_pid = pm.info.pid
         old_argv = pm.info.argv
 
-        deployment_id = runner.restart()
+        deployment_id = await runner.restart()
         for _ in range(100):
             if runner.state == "ready" and runner.current_deployment_id is None:
                 break
@@ -290,7 +290,7 @@ def test_restart_honors_a_caller_supplied_deployment_id(tmp_path):
         ok = await runner.deploy_and_wait(fake_argv(port, "model-a"), deployment_id="d1", health_timeout=10)
         assert ok is True
 
-        deployment_id = runner.restart(deployment_id="dashboard-row-42")
+        deployment_id = await runner.restart(deployment_id="dashboard-row-42")
         assert deployment_id == "dashboard-row-42"
         for _ in range(100):
             if runner.state == "ready" and runner.current_deployment_id is None:
@@ -312,7 +312,7 @@ def test_restart_while_idle_raises_not_serving(tmp_path):
     runner, pm = new_runner(tmp_path)
     try:
         try:
-            runner.restart()
+            run(runner.restart())  # restart() is async (code review re-pass, 2026-12-23)
             assert False, "expected NotServingError"
         except NotServingError as exc:
             assert exc.state == "idle"

@@ -51,8 +51,12 @@ public static class XenithiumArgBuilder
         // "unknown XEN_* keys pass through as file lines."
         foreach (var a in recipe.ExtraArgs)
         {
+            // Blank value = boolean flag (Recipe.ExtraArgs' own documented convention) -- a.Value
+            // being "" rather than null (code review, 2026-12-23: a manually-typed blank row,
+            // as opposed to an omitted one) used to fall through to env[a.Key] = "", pushing an
+            // empty XEN_* setting to the console instead of the same "1" every other blank row gets.
             if (!string.IsNullOrEmpty(a.Key))
-                env[a.Key] = a.Value ?? "1";
+                env[a.Key] = string.IsNullOrEmpty(a.Value) ? "1" : a.Value;
         }
 
         return new ArgBuilderResult { Argv = argv, Env = env };

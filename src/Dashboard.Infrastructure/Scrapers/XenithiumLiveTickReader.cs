@@ -54,6 +54,12 @@ public sealed class XenithiumLiveTickReader
                 continue;
 
             var payload = line["data:".Length..].TrimStart();
+            var now = DateTime.UtcNow;
+            // Independent of each other (code review, 2026-12-23): onSlots used to fire only
+            // inside the TryParseGenTokS branch below, so a tick with a slots array but no
+            // (or non-numeric) gen_tok_s never reached the Active-streams table at all.
+            if (XenithiumLiveTick.TryParseSlots(payload, out var slots))
+                onSlots(slots, now);
             if (XenithiumLiveTick.TryParseGenTokS(payload, out var tokS))
             {
                 double? p50Ms = null, p95Ms = null, floorMs = null;
@@ -64,10 +70,7 @@ public sealed class XenithiumLiveTickReader
                     floorMs = floorv;
                 }
                 double? tokensPerStep = XenithiumLiveTick.TryParseTokensPerStep(payload, out var tpsv) ? tpsv : null;
-                var now = DateTime.UtcNow;
                 onTick(tokS, p50Ms, p95Ms, floorMs, tokensPerStep, now);
-                if (XenithiumLiveTick.TryParseSlots(payload, out var slots))
-                    onSlots(slots, now);
             }
         }
     }

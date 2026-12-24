@@ -90,7 +90,11 @@ public interface ISupervisorClient
     Task<XenithiumCatalogue> GetXenithiumCatalogueAsync(string adminUrl, CancellationToken ct = default);
 
     /// <summary>GET /admin/xenithium/settings/{modelId} -- the model's current saved values,
-    /// for prefilling the category-group inputs with what's actually applied.</summary>
+    /// straight off the console. Defined for a future "what's actually applied, versus what
+    /// this recipe would push" comparison, but nothing calls it yet (code review, 2026-12-23):
+    /// the category-group inputs still prefill from the recipe entity's own saved fields, not
+    /// this. See the Xenithium Integration doc's open questions for whether that comparison is
+    /// worth building.</summary>
     Task<XenithiumSettingsResponse> GetXenithiumSettingsAsync(string adminUrl, string modelId, CancellationToken ct = default);
 
     /// <summary>POST /admin/xenithium/plan -- the memory-cost preview (Appendix D.4/D.5 layer 3).

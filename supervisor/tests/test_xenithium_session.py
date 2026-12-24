@@ -188,6 +188,34 @@ def test_engine_health_probes_the_rewritten_url():
         server.server_close()
 
 
+def test_engine_version_reads_the_version_field_off_the_engines_own_status():
+    class StatusHandler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"schema":"xenithium.status/1","version":"unknown"}')
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StatusHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        session = XenithiumSession("http://127.0.0.1:1", "token")  # console unused by this call
+        assert session.engine_version(f"http://0.0.0.0:{port}") == "unknown"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_engine_version_is_none_when_the_engine_is_unreachable():
+    session = XenithiumSession("http://127.0.0.1:1", "token")
+    assert session.engine_version("http://127.0.0.1:1") is None
+
+
 def test_watch_events_delivers_pushed_payloads_until_stopped():
     console = new_console()
     try:

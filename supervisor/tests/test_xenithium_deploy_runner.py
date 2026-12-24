@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import http.server
+import json
 import socket
 import sys
 import threading
@@ -34,6 +35,30 @@ def start_fake_engine_health(status: int = 200) -> http.server.ThreadingHTTPServ
         def do_GET(self) -> None:  # noqa: N802
             self.send_response(status)
             self.end_headers()
+
+        def log_message(self, *a: object) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def start_fake_engine(version: str = "unknown") -> http.server.ThreadingHTTPServer:
+    """Serves both the engine's own /health (200, empty -- same as start_fake_engine_health)
+    and /xenithium/v1/status (JSON with `version`), for the one test that needs engine_info
+    to read a real version string back off the engine, not just confirm it's reachable."""
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            if self.path == "/health":
+                self.send_response(200)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"schema": "xenithium.status/1", "version": version}).encode())
 
         def log_message(self, *a: object) -> None:
             pass
@@ -90,12 +115,53 @@ def test_deploy_pushes_settings_then_launches_and_tracks_progress_from_events(tm
         assert console.model_id == "model-a"
         assert console.settings_values["XEN_CONTEXT"] == "32768"
 
+        # "warming"/"serving" (the console's own state names) are recorded as
+        # "warming_up"/"waiting_health" -- SwapCeremonyDialog.razor's step keys (code
+        # review, 2026-12-23).
         states = [e.state for e in runner.events_for("d1")]
-        assert states == ["starting", "loading", "warming", "serving", "ready"]
+        assert states == ["starting", "loading", "warming_up", "waiting_health", "ready"]
     finally:
         console.stop()
         health.shutdown()
         health.server_close()
+
+
+def test_engine_info_reports_the_engines_own_version_once_serving(tmp_path):
+    console = FakeXenithiumConsole()
+    engine = start_fake_engine(version="xen-0.3.1-abc123")
+    try:
+        runner, pm = new_runner(tmp_path, console)
+
+        async def scenario():
+            task = asyncio.create_task(
+                runner.deploy_and_wait(["--model-id", "model-a"], env={}, deployment_id="d1", health_timeout=10)
+            )
+            await asyncio.sleep(0.3)
+            console.state = "serving"
+            console.server_url = f"http://127.0.0.1:{engine.server_address[1]}"
+            console.push_event({"state": "serving", "url": console.server_url})
+            return await task
+
+        try:
+            ok = run(scenario())
+        finally:
+            pm.stop()
+
+        assert ok is True
+        assert runner.engine_info == {"name": XENITHIUM, "version": "xen-0.3.1-abc123"}
+    finally:
+        console.stop()
+        engine.shutdown()
+        engine.server_close()
+
+
+def test_engine_info_version_is_none_before_anything_is_serving(tmp_path):
+    console = FakeXenithiumConsole()
+    try:
+        runner, _pm = new_runner(tmp_path, console)
+        assert runner.engine_info == {"name": XENITHIUM, "version": None}
+    finally:
+        console.stop()
 
 
 def test_deploy_fails_when_the_console_reports_state_failed(tmp_path):
@@ -237,7 +303,7 @@ def test_restart_relaunches_the_last_argv_through_the_full_deploy_pipeline(tmp_p
             assert run(first_deploy()) is True
 
             async def do_restart():
-                deployment_id = runner.restart()
+                deployment_id = await runner.restart()
                 await asyncio.sleep(0.3)
                 console.push_event({"state": "serving", "url": console.server_url})
                 for _ in range(50):
@@ -325,7 +391,7 @@ def test_restart_rejects_when_nothing_is_serving(tmp_path):
         runner, pm = new_runner(tmp_path, console)
         try:
             try:
-                runner.restart()
+                run(runner.restart())  # restart() is async (code review re-pass, 2026-12-23)
                 assert False, "expected NotServingError"
             except NotServingError:
                 pass

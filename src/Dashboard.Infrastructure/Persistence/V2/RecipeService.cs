@@ -239,16 +239,22 @@ public sealed class RecipeService : IRecipeService
     };
 
     /// <summary>Which engine's rules apply to a recipe when the caller doesn't say. Recipes belong to
-    /// a server, not an instance, so this looks at the server's instances: llama.cpp or Strata only
-    /// when every instance there is that engine. A server with no instances, any vLLM instance, or a
-    /// mix gets the vLLM rules (the stricter set -- the recipe could be deployed to a vLLM instance);
-    /// a swap re-checks against its own instance's engine regardless.</summary>
+    /// a server, not an instance, so this looks at the server's instances: llama.cpp, Strata, or
+    /// Xenithium only when every instance there is that engine. A server with no instances, any vLLM
+    /// instance, or a mix gets the vLLM rules (the stricter set -- the recipe could be deployed to a
+    /// vLLM instance); a swap re-checks against its own instance's engine regardless.</summary>
     private static async Task<SourceType> ResolveEngineAsync(AppDbContext db, int serverId, CancellationToken ct)
     {
         var engines = await db.InstancesV2.Where(i => i.ServerId == serverId).Select(i => i.Engine).Distinct().ToListAsync(ct);
-        if (engines.Count > 0 && engines.All(e => e == SourceType.Strata.ToStorage()))
+        if (engines.Count == 0)
+            return SourceType.Vllm;
+        if (engines.All(e => e == SourceType.Strata.ToStorage()))
             return SourceType.Strata;
-        return engines.Count > 0 && engines.All(e => e == SourceType.LlamaCpp.ToStorage()) ? SourceType.LlamaCpp : SourceType.Vllm;
+        if (engines.All(e => e == SourceType.LlamaCpp.ToStorage()))
+            return SourceType.LlamaCpp;
+        if (engines.All(e => e == SourceType.Xenithium.ToStorage()))
+            return SourceType.Xenithium;
+        return SourceType.Vllm;
     }
 
     private static async Task<Server> RequireServerAsync(AppDbContext db, int serverId, CancellationToken ct) =>
@@ -286,6 +292,30 @@ public sealed class RecipeService : IRecipeService
         EnableAutoToolChoice = source.EnableAutoToolChoice,
         ToolCallParser = source.ToolCallParser,
         ReasoningParser = source.ReasoningParser,
+        GpuLayers = source.GpuLayers,
+        ModelAlias = source.ModelAlias,
+        Temperature = source.Temperature,
+        TopP = source.TopP,
+        TopK = source.TopK,
+        MinP = source.MinP,
+        ReasoningBudgetTokens = source.ReasoningBudgetTokens,
+        AnthropicThinking = source.AnthropicThinking,
+        EffortPosition = source.EffortPosition,
+        FitMaxTokens = source.FitMaxTokens,
+        Mtp = source.Mtp,
+        LazyLoad = source.LazyLoad,
+        IdleUnloadSeconds = source.IdleUnloadSeconds,
+        EngineSilenceSeconds = source.EngineSilenceSeconds,
+        VramReserveMib = source.VramReserveMib,
+        Context = source.Context,
+        Drafting = source.Drafting,
+        XenithiumServedName = source.XenithiumServedName,
+        XenithiumContext = source.XenithiumContext,
+        XenithiumSlots = source.XenithiumSlots,
+        XenithiumKvPoolTokens = source.XenithiumKvPoolTokens,
+        XenithiumKvDtype = source.XenithiumKvDtype,
+        XenithiumTp = source.XenithiumTp,
+        XenithiumVision = source.XenithiumVision,
         ExtraArgs = source.ExtraArgs,
         ExtraEnv = source.ExtraEnv,
     };

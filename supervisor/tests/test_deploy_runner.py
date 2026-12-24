@@ -713,7 +713,7 @@ def test_strata_launcher_exiting_after_ready_is_not_crashed(tmp_path):
         # Smoke test and Restart must still work against the live, detached engine.
         smoke = await runner.run_smoke_test_now()
         assert smoke.ok is True
-        runner.restart(deployment_id="d2")
+        await runner.restart(deployment_id="d2")
         for _ in range(50):
             if runner.state == "ready" and runner.current_deployment_id is None:
                 break

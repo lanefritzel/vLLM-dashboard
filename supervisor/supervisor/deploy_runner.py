@@ -78,6 +78,11 @@ STARTUP_WATCH_INTERVAL_SECONDS = 1.0
 # GET /admin/status is polled often; an unreadable child /props backs off 2s, 4s, ... up to 30s.
 VERSION_RETRY_INITIAL_SECONDS = 2.0
 VERSION_RETRY_MAX_SECONDS = 30.0
+# The console's own state names, translated onto SwapCeremonyDialog.razor's step keys
+# (code review, 2026-12-23: these were recorded verbatim before, and the ceremony's
+# "warming_up"/"waiting_health" steps never matched anything the console actually sends).
+# Every other console state ("loading", "starting") already matches a step key as-is.
+_XENITHIUM_CEREMONY_STAGE = {"warming": "warming_up", "serving": "waiting_health"}
 
 
 @dataclass
@@ -151,6 +156,13 @@ class DeployRunner:
         self._version: Optional[str] = None
         self._version_next_try = 0.0
         self._version_delay = VERSION_RETRY_INITIAL_SECONDS
+        # Xenithium's own version cache -- same backoff shape as _version above, but keyed by
+        # nothing pid-like (there is no ProcessManager.info here, decision A): once read, kept
+        # until this supervisor restarts, since the console-managed engine's build never changes
+        # without a redeploy of the image itself, which this supervisor has no part in.
+        self._xenithium_version: Optional[str] = None
+        self._xenithium_version_next_try = 0.0
+        self._xenithium_version_delay = VERSION_RETRY_INITIAL_SECONDS
         self._process_manager = process_manager
         self._state_store = state_store
         self._event_pusher = event_pusher or EventPusher(url=None)
@@ -251,7 +263,33 @@ class DeployRunner:
     def engine_info(self) -> dict:
         """{name, version} for GET /admin/status. The version is read from the running child
         (cached once read, per pid; a failed read backs off before the next probe); None while
-        nothing is serving or the version can't be read."""
+        nothing is serving or the version can't be read.
+
+        Xenithium has no ProcessManager.info to key a cache on (decision A) -- it reads its
+        version straight from the console-managed engine's own /xenithium/v1/status instead,
+        cached once successfully read (see the field comments in __init__)."""
+        if self._engine == XENITHIUM:
+            if self._xenithium_version is None and _now() >= self._xenithium_version_next_try:
+                # One status() call answers both "is it serving" and "what's its url" --
+                # calling _engine_is_alive() first would just repeat this same console round
+                # trip. The backoff below has to cover this call too, not just engine_version's,
+                # or an unreachable console would re-block every single /admin/status poll on
+                # the console's own ~10s request timeout (XenithiumSession._request's default).
+                session = self._xenithium
+                assert session is not None
+                url = None
+                try:
+                    status = session.status()
+                    if status.state == "serving":
+                        url = status.url
+                except XenithiumApiError:
+                    pass
+                if url:
+                    self._xenithium_version = session.engine_version(url)
+                if self._xenithium_version is None:
+                    self._xenithium_version_next_try = _now() + self._xenithium_version_delay
+                    self._xenithium_version_delay = min(self._xenithium_version_delay * 2, VERSION_RETRY_MAX_SECONDS)
+            return engine_info(self._engine, self._xenithium_version)
         info = self._process_manager.info
         if info is not None and self._process_manager.is_group_alive():
             if self._version_pid != info.pid:  # a new child: forget the old one's result and backoff
@@ -739,7 +777,14 @@ class DeployRunner:
                 if stage == "failed":
                     failed_detail = payload.get("error") or "Xenithium console reported state=failed"
                     break
-                self._record(deployment_id, stage)
+                # SwapCeremonyDialog.razor's own step keys are "warming_up"/"waiting_health",
+                # not the console's raw "warming"/"serving" -- recorded verbatim before, the
+                # ceremony's "Warm up engine" row never matched anything (FindIndex -> -1) and
+                # stayed stuck, and "Health check" never ticked Done until "ready" arrived and
+                # the dialog had already moved on. "serving" maps to "waiting_health" because
+                # that is exactly when the loop below starts gating on engine_health -- the
+                # same phase every other engine's own "waiting_health" step names.
+                self._record(deployment_id, _XENITHIUM_CEREMONY_STAGE.get(stage, stage))
             if stage == "serving":
                 url = last_server_url or (await asyncio.to_thread(session.status)).url
                 if url and await asyncio.to_thread(session.engine_health, url):
@@ -767,6 +812,13 @@ class DeployRunner:
         self._record(deployment_id, "ready")
         self._last_failure_report = None
         self._xenithium_last_argv = argv
+        # Every probe made while still "loading"/"warming" (not yet serving) counts as a
+        # failed read in engine_info's eyes, so the backoff can have grown as high as its 30s
+        # cap by the time we actually reach ready -- without this reset the first successful
+        # version read could lag that far behind (code review re-pass, 2026-12-23). The normal
+        # per-pid reset other engines get on a new child has no Xenithium equivalent to piggyback
+        # on (decision A), so this is the one moment that plays the same role for it.
+        self._xenithium_version_next_try, self._xenithium_version_delay = 0.0, VERSION_RETRY_INITIAL_SECONDS
         state = self._state_store.load() or SupervisorState()
         state.last_argv = argv
         state.last_good_argv = argv
@@ -1172,7 +1224,7 @@ class DeployRunner:
         # baseline -> assume released" contract _vram_released's callers already use elsewhere.
         return {"state": "idle", "vram": {"released": True, "used_mb": None, "total_mb": None}}
 
-    def restart(self, deployment_id: Optional[str] = None) -> str:
+    async def restart(self, deployment_id: Optional[str] = None) -> str:
         """POST /admin/restart (P07): stop + start the CURRENT argv, no
         config change -- goes through the normal deploy pipeline (same
         events, same smoke test) via start_deploy, which re-admits through
@@ -1187,13 +1239,19 @@ class DeployRunner:
         its own _xenithium_last_argv instead (set once a deploy reaches ready). This still goes
         through the full stop+relaunch pipeline above, not the console's lighter
         POST /api/server/restart -- XenithiumSession.restart() exists for a future dedicated
-        fast-restart admin action, just not wired to this method yet."""
+        fast-restart admin action, just not wired to this method yet.
+
+        async (code review re-pass, 2026-12-23) so _engine_is_alive() runs on a thread, not the
+        event loop -- for Xenithium that call is a console round trip (up to the ~10s
+        XenithiumSession._request default) that would otherwise stall every other request this
+        process is serving while an unreachable console is probed. start_deploy() itself stays
+        a plain synchronous call: it only schedules a task (asyncio.create_task), never blocks."""
         if self._engine == XENITHIUM:
-            if self._state != "ready" or self._xenithium_last_argv is None or not self._engine_is_alive():
+            if self._state != "ready" or self._xenithium_last_argv is None or not await asyncio.to_thread(self._engine_is_alive):
                 raise NotServingError(self._state)
             return self.start_deploy(list(self._xenithium_last_argv), env=self._current_env, deployment_id=deployment_id)
         info = self._process_manager.info
-        if self._state != "ready" or info is None or not self._engine_is_alive():
+        if self._state != "ready" or info is None or not await asyncio.to_thread(self._engine_is_alive):
             raise NotServingError(self._state)
         return self.start_deploy(list(info.argv), env=self._current_env, deployment_id=deployment_id)
 
