@@ -643,8 +643,8 @@ namespace Dashboard.Infrastructure.Migrations
                         .HasColumnType("integer");
 
                     b.Property<string>("FailureReason")
-                        .HasMaxLength(20)
-                        .HasColumnType("character varying(20)");
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
 
                     b.Property<int>("InstanceId")
                         .HasColumnType("integer");
@@ -703,7 +703,7 @@ namespace Dashboard.Infrastructure.Migrations
 
                     b.ToTable("deployments", null, t =>
                         {
-                            t.HasCheckConstraint("ck_deployments_failure_reason", "\"FailureReason\" IN ('process_exited','health_timeout','bad_args','out_of_memory')");
+                            t.HasCheckConstraint("ck_deployments_failure_reason", "\"FailureReason\" IN ('process_exited','health_timeout','bad_args','out_of_memory','xenithium_console_auth_failed','xenithium_console_unreachable')");
 
                             t.HasCheckConstraint("ck_deployments_pending_stop_reason", "\"PendingStopReason\" IN ('swapped','rollback')");
 
