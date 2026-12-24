@@ -4,8 +4,9 @@
 
 A self-hosted dashboard for monitoring and controlling one or more
 [vLLM](https://github.com/vllm-project/vllm),
-[llama.cpp](https://github.com/ggml-org/llama.cpp), or
-[Strata](https://github.com/Niko1221/Strata) inference servers on your
+[llama.cpp](https://github.com/ggml-org/llama.cpp),
+[Strata](https://github.com/Niko1221/Strata), or
+[Xenithium](https://github.com/Niluthon/Xenithium) inference servers on your
 own network — live metrics, historical usage, a curated model/recipe
 catalog, one-click model swapping with a live progress view, and a
 transparent OpenAI-compatible proxy in front of it all.
@@ -20,7 +21,10 @@ whatever was requested.
 > hosts, vLLM and llama.cpp both. Process lifecycle, health checks, and the
 > proxy are vendor-agnostic. **Strata support is experimental** — live-tested
 > only on a single Intel Arc Pro B70 host, GGUF models only; see
-> [Strata hosts](#strata-hosts).
+> [Strata hosts](#strata-hosts). **Xenithium support is Intel Arc only** and
+> works differently from every other engine here — read
+> [Xenithium hosts](#xenithium-hosts) before trying it, especially the part
+> about Xenithium needing to already be running.
 
 ## Architecture
 
@@ -42,15 +46,18 @@ This image is **one piece of a small stack**, not a single-container app:
   published to Docker Hub.
 - **Supervisor** — a small Python sidecar that runs *alongside* the inference
   engine on each GPU machine, starting/stopping/health-checking its process on
-  the dashboard's behalf. Each instance picks its engine (vLLM, llama.cpp, or
-  Strata) per recipe. It's built, not pulled: the Compose stack below builds it
-  from this repo's `supervisor/` directory, layered onto whatever base image
-  matches your hardware and engine (`supervisor/Dockerfile` for vLLM,
-  `supervisor/Dockerfile.llamacpp` for llama.cpp, `supervisor/Dockerfile.strata`
-  for Strata). `docker compose up -d --build` handles the clone and build; no
-  separate image needed. Its admin API binds to loopback only, so the dashboard
-  reaches it over `127.0.0.1` on a shared network namespace (`network_mode:
-  host`) rather than any token/network-exposed auth.
+  the dashboard's behalf. Each instance picks its engine (vLLM, llama.cpp,
+  Strata, or Xenithium) per recipe. It's built, not pulled: the Compose stack
+  below builds it from this repo's `supervisor/` directory, layered onto
+  whatever base image matches your hardware and engine (`supervisor/Dockerfile`
+  for vLLM, `supervisor/Dockerfile.llamacpp` for llama.cpp,
+  `supervisor/Dockerfile.strata` for Strata, `supervisor/Dockerfile.xenithium`
+  for Xenithium). `docker compose up -d --build` handles the clone and build;
+  no separate image needed. Its admin API binds to loopback only, so the
+  dashboard reaches it over `127.0.0.1` on a shared network namespace
+  (`network_mode: host`) rather than any token/network-exposed auth.
+  **Xenithium's supervisor is the one exception**: it never starts or stops
+  the actual engine process itself — see [Xenithium hosts](#xenithium-hosts).
 - **Visualizer plugin** (vLLM supervisor image only) — a vLLM plugin that
   loads itself, serving a small activity summary on loopback port `9998`; the
   dashboard connects only while the Neuron map is open. Nothing to deploy
@@ -367,6 +374,101 @@ sampling, context, drafting, lifecycle/idle-unload). See
 [example Strata recipe](#example-strata-recipe) below for a real working
 config, including the Extra args needed to fill the gaps above.
 
+### Xenithium hosts
+
+[Xenithium](https://github.com/Niluthon/Xenithium) is a fourth engine option,
+and it works differently enough from vLLM, llama.cpp, and Strata that it's
+worth reading this whole section before adding one, even if you're used to
+the other three.
+
+**Xenithium must already be installed and running on its host before you do
+anything here.** Unlike the other engines, this dashboard does not build,
+install, start, or stop the Xenithium engine itself — it never touches the
+GPU for Xenithium at all. Xenithium ships its own web console, and that
+console is what actually launches and manages the model-serving process on
+its own host. The dashboard's "supervisor" for Xenithium is just a thin
+client of that console's own HTTP API: it signs in, tells the console which
+settings to use and when to restart, and reads back status — nothing more.
+If the console isn't already running and reachable, there is nothing for
+this dashboard to connect to, full stop. See Xenithium's own repository for
+how to install and start it; that part is entirely outside this project.
+
+**Intel Arc GPUs only.** Xenithium's own engine is built for Intel's Arc
+cards; it is not an NVIDIA/AMD option here.
+
+Because the Xenithium supervisor never spawns a process or touches the GPU,
+its Compose service looks noticeably smaller than every other engine's —
+no `/dev/dri` device, no `ipc: host`, no `privileged: true`, and no models
+volume (the console already knows where its own models live):
+
+```yaml
+  supervisor-xenithium:
+    build:
+      context: https://github.com/lanefritzel/vLLM-dashboard.git#main:supervisor
+      dockerfile: Dockerfile.xenithium
+    restart: unless-stopped
+    # Only needed so this container's 127.0.0.1 is the same loopback the
+    # console binds to, if the console also runs host-networked on this
+    # machine. If the console lives somewhere else, point XEN_CONSOLE_URL
+    # at it directly instead and this can come off.
+    network_mode: host
+    volumes:
+      - supervisor-xenithium-state:/state
+    environment:
+      ADMIN_PORT: "18004"
+      DASHBOARD_EVENT_URL: "http://127.0.0.1:8080/internal/supervisor-events"
+      # Where the already-running Xenithium console answers its own API —
+      # not the model's own serving port, the console's control port.
+      XEN_CONSOLE_URL: "http://127.0.0.1:8800"
+      # The console's own sign-in secret. On the Xenithium host, this lives
+      # in its config/console.env (key XEN_CONSOLE_TOKEN) -- its own
+      # scripts/console.sh token prints it directly, or read the file
+      # yourself. A wrong or rotated token here shows up in the dashboard
+      # as a clear "console token" failure on your next swap, with the
+      # exact fix spelled out in the UI -- it isn't a silent failure.
+      XEN_CONSOLE_TOKEN: "<the console's own token>"
+
+volumes:
+  supervisor-xenithium-state:
+```
+
+Pick **Xenithium** as the engine when creating a recipe for an instance on
+this server. The recipe editor adapts to Xenithium's own dial set: served
+name, context length, concurrent slots, KV cache pool size and format,
+tensor-parallel card count, and image input on/off — plus a collapsible view
+of every other setting the console itself exposes, for anything without its
+own dedicated field yet.
+
+**How a Xenithium recipe actually behaves is the one thing worth slowing
+down for, if you're coming from vLLM/llama.cpp/Strata.** With those engines,
+a recipe is the complete launch command — every field matters, every time.
+Xenithium is different: its console already has its own saved configuration
+for each model, independent of this dashboard. A Xenithium recipe only
+**overrides** the handful of dials you actually fill in:
+
+- Leave a dial blank (shown as "engine default" in the recipe editor) and
+  it's simply never sent to the console — whatever that model is already
+  configured with on the console's own side keeps being used, unchanged.
+- Fill in a dial — say, context length — and only that one setting gets
+  pushed to the console before the swap; everything else the console already
+  has configured is left exactly as it was.
+
+This means a brand-new recipe with every field left blank is a safe,
+practical way to test the connection: swapping to it stops whatever is
+currently being served and starts it right back up with the console's own
+existing settings, with nothing actually changed. That's a real, useful
+no-op — not a trick — and a good first swap to try on a new Xenithium
+instance before you start overriding things.
+
+One more thing worth knowing up front, because it's easy to miss: **a
+Xenithium swap always stops whatever that instance is currently serving,**
+exactly like any other engine's swap. If the instance already had a model
+loaded and answering requests outside this dashboard's knowledge, swapping
+to a recipe here will stop that running session.
+
+See [example Xenithium recipe](#example-xenithium-recipe) below for a real
+working config.
+
 ## Configuration
 
 | Variable | Required | Description |
@@ -509,6 +611,28 @@ This sustained 90-150+ tok/s decode (vs. ~65-73 tok/s with drafting off),
 70-80% of MTP's draft tokens accepted, across multi-hour agent sessions well
 past 150K tokens of context with no errors or memory growth. See
 [Strata hosts](#strata-hosts) for what's still rough around this engine.
+
+### Example Xenithium recipe
+
+A real, live-verified config — the same Qwen4-35B-A3B model as the Strata
+example above, but served through Xenithium instead, on the same Intel Arc
+Pro B70 (32 GB):
+
+| Field | Value |
+|---|---|
+| Served name | `qwen4-35b-a3b` |
+| Context | `262144` |
+| Slots | `16` |
+| KV pool tokens | `1048576` |
+| KV dtype | `int8-v4` |
+| Tensor parallelism | `1` |
+| Vision | on |
+
+Remember: every one of these is an *override*. Leaving any of them blank
+("engine default") doesn't mean "off" or "zero" — it means "don't touch
+this setting, keep whatever the console already has saved for this model."
+See [Xenithium hosts](#xenithium-hosts) above if that's not clear yet; it's
+the one thing about this engine that doesn't carry over from the others.
 
 ### Known recipes
 
